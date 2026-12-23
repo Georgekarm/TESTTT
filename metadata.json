@@ -1,0 +1,6 @@
+{
+  "name": "سَنَد | Sanad — Hardened IT & Cybersecurity Control Plane",
+  "description": "Zero-raw-shell IT operations, continuous cybersecurity posture assessment, 3-lock cryptographic approvals, Active Directory & multi-vendor firewall governance, and MSP fleet management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
