@@ -1,0 +1,9 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sanad.Modules.Firewall.Contracts</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Outbox\Sanad.BuildingBlocks.Outbox.csproj" />
+  </ItemGroup>
+</Project>

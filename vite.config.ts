@@ -36,10 +36,10 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@orig': path.resolve(__dirname, 'src/orig'),
+        '@orig': path.resolve(__dirname, 'src/Web/sanad-web/src'),
         'next/link': path.resolve(__dirname, 'src/shims/next-link.tsx'),
         'next/navigation': path.resolve(__dirname, 'src/shims/next-navigation.tsx'),
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(__dirname, 'src/Web/sanad-web/src'),
       },
     },
     server: {

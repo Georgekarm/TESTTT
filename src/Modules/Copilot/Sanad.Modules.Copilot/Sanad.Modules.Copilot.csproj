@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sanad.Modules.Copilot</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Outbox\Sanad.BuildingBlocks.Outbox.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Crypto\Sanad.BuildingBlocks.Crypto.csproj" />
+    <ProjectReference Include="..\..\..\Contracts.Agent\Sanad.Contracts.Agent\Sanad.Contracts.Agent.csproj" />
+    <ProjectReference Include="..\..\Assessment\Sanad.Modules.Assessment.Contracts\Sanad.Modules.Assessment.Contracts.csproj" />
+    <ProjectReference Include="..\..\Directory\Sanad.Modules.Directory.Contracts\Sanad.Modules.Directory.Contracts.csproj" />
+    <ProjectReference Include="..\..\Firewall\Sanad.Modules.Firewall.Contracts\Sanad.Modules.Firewall.Contracts.csproj" />
+    <ProjectReference Include="..\..\NetworkRadar\Sanad.Modules.NetworkRadar.Contracts\Sanad.Modules.NetworkRadar.Contracts.csproj" />
+    <ProjectReference Include="..\..\Vault\Sanad.Modules.Vault.Contracts\Sanad.Modules.Vault.Contracts.csproj" />
+    <ProjectReference Include="..\Sanad.Modules.Copilot.Contracts\Sanad.Modules.Copilot.Contracts.csproj" />
+  </ItemGroup>
+</Project>

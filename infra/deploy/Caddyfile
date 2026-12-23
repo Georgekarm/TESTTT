@@ -1,0 +1,19 @@
+# Day 7 Production Deployment (GitHub Student Pack — DigitalOcean / Azure Student)
+# Separate subdomains:
+#   api.YOUR_DOMAIN   -> Public API behind Cloudflare WAF
+#   agent.YOUR_DOMAIN -> Direct DNS-Only (NO Cloudflare Proxy) for end-to-end mTLS & HTTP/2 gRPC
+
+api.{$SANAD_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy sanad-api:8080
+}
+
+agent.{$SANAD_DOMAIN} {
+    tls {
+        client_auth {
+            mode require_and_verify
+            trust_pool file /etc/sanad/certs/sanad-agent-root-ca.pem
+        }
+    }
+    reverse_proxy h2c://sanad-api:8081
+}

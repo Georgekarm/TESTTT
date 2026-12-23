@@ -18,7 +18,7 @@
     "jsx": "react-jsx",
     "paths": {
       "@orig/*": [
-        "./src/orig/*"
+        "./src/Web/sanad-web/src/*"
       ],
       "next/link": [
         "./src/shims/next-link.tsx"
@@ -27,11 +27,18 @@
         "./src/shims/next-navigation.tsx"
       ],
       "@/*": [
-        "./*"
+        "./src/Web/sanad-web/src/*"
       ]
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "exclude": [
+    "dist",
+    "src/Web/sanad-web/next-env.d.ts",
+    "src/Web/sanad-web/next.config.ts",
+    "src/Web/sanad-web/src/app/layout.tsx",
+    "src/Web/sanad-web/src/app/signin",
+    "src/Web/sanad-web/src/app/signup"
+  ]
 }

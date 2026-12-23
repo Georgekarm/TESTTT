@@ -153,6 +153,65 @@ db.exec(`
     created_by TEXT NOT NULL,
     created_at_utc TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS security_incidents (
+    id TEXT PRIMARY KEY,
+    tenant_slug TEXT NOT NULL,
+    title_ar TEXT NOT NULL,
+    title_en TEXT NOT NULL,
+    summary_ar TEXT NOT NULL,
+    source TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    mitre_tactic TEXT NOT NULL,
+    mitre_technique TEXT NOT NULL,
+    affected_asset TEXT NOT NULL,
+    status TEXT NOT NULL,
+    assignee TEXT NOT NULL,
+    playbook_id TEXT,
+    linked_approval_id TEXT,
+    notes_json TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sensor_jobs (
+    id TEXT PRIMARY KEY,
+    tenant_slug TEXT NOT NULL,
+    approval_id TEXT NOT NULL,
+    action_code TEXT NOT NULL,
+    target_scope TEXT NOT NULL,
+    payload_sha256 TEXT NOT NULL,
+    status TEXT NOT NULL,
+    transcript TEXT,
+    executed_by_sensor TEXT,
+    created_at_utc TEXT NOT NULL,
+    completed_at_utc TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS tenant_webhooks (
+    id TEXT PRIMARY KEY,
+    tenant_slug TEXT NOT NULL,
+    channel_type TEXT NOT NULL,
+    label TEXT NOT NULL,
+    masked_url TEXT NOT NULL,
+    url_hash TEXT NOT NULL,
+    events_json TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_dispatched_utc TEXT,
+    created_at_utc TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS mcp_invocations (
+    id TEXT PRIMARY KEY,
+    tenant_slug TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    access_mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    approval_id TEXT,
+    duration_ms INTEGER NOT NULL,
+    created_at_utc TEXT NOT NULL
+  );
 `);
 
 export function initSeedDataIfEmpty(): void {
@@ -212,6 +271,9 @@ export function initSeedDataIfEmpty(): void {
         });
       }
     }
+
+    // Seed initial correlated SOC incidents from tenant findings
+    seedInitialIncidentsForTenant(t);
   }
 }
 
@@ -803,6 +865,14 @@ export function signAndMaybeExecuteApproval(params: {
       detailAr: `الأمر ${approval.actionCode} نُفّذ بعد اكتمال التوقيعات مع حفظ Snapshot للتراجع الفوري.`,
       detailEn: `Compiled action ${approval.actionCode} executed with cryptographic signature and rollback snapshot.`,
     });
+    enqueueSensorJob({
+      tenantSlug: params.tenantSlug,
+      approvalId: approval.id,
+      actionCode: approval.actionCode,
+      targetScope: approval.targetId,
+      payloadSha256: approval.canonicalHash,
+    });
+    db.prepare("UPDATE powershell_scripts SET status = 'executed' WHERE approval_id = ?").run(approval.id);
     return { approval: getApprovalById(params.tenantSlug, approval.id)!, executed: true };
   }
 
@@ -829,6 +899,14 @@ export function signAndMaybeExecuteApproval(params: {
       detailAr: `تم توقيع الموافق الثاني وتنفيذ ${approval.actionCode} مع حفظ Snapshot كامل للاسترجاع.`,
       detailEn: `Second approver signed Lock 3; executed ${approval.actionCode} with full rollback snapshot.`,
     });
+    enqueueSensorJob({
+      tenantSlug: params.tenantSlug,
+      approvalId: approval.id,
+      actionCode: approval.actionCode,
+      targetScope: approval.targetId,
+      payloadSha256: approval.canonicalHash,
+    });
+    db.prepare("UPDATE powershell_scripts SET status = 'executed' WHERE approval_id = ?").run(approval.id);
     return { approval: getApprovalById(params.tenantSlug, approval.id)!, executed: true };
   }
 
@@ -849,6 +927,7 @@ export function rejectApprovalRecord(
     reason,
     approvalId
   );
+  db.prepare("UPDATE powershell_scripts SET status = 'rejected' WHERE approval_id = ?").run(approvalId);
   appendAuditEntry({
     tenantSlug,
     actor,
@@ -1054,3 +1133,555 @@ export function insertPowerShellScript(record: PowerShellScriptRecord): PowerShe
   );
   return record;
 }
+
+// ================= SOC INCIDENT TRIAGE & RESPONSE PERSISTENCE =================
+export interface DbSocIncident {
+  id: string;
+  tenantSlug: string;
+  titleAr: string;
+  titleEn: string;
+  summaryAr: string;
+  source: "Firewall" | "AD" | "NetworkRadar" | "Backup" | "PowerShell" | "IOC-Hunt";
+  severity: SeverityKind;
+  mitreTactic: string;
+  mitreTechnique: string;
+  affectedAsset: string;
+  status: "open" | "investigating" | "contained" | "closed";
+  assignee: string;
+  playbookId: string | null;
+  linkedApprovalId: string | null;
+  notes: { atUtc: string; actor: string; text: string }[];
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
+
+function seedInitialIncidentsForTenant(tenant: TenantStateData): void {
+  const now = new Date().toISOString();
+  const initial: Omit<DbSocIncident, "tenantSlug">[] = [
+    {
+      id: `INC-${tenant.slug.slice(0, 3).toUpperCase()}-101`,
+      titleAr: "نشاط تسميم LLMNR من جهاز غير مسجّل على الشبكة الداخلية",
+      titleEn: "Rogue Host LLMNR Poisoning Responder Activity",
+      summaryAr: "رصد جهاز غير منضم للدومين يستجيب لاستعلامات LLMNR على منفذ Switch فرعي لمحاولة اقتناص هاشات NTLM.",
+      source: "NetworkRadar",
+      severity: "critical",
+      mitreTactic: "Credential Access",
+      mitreTechnique: "T1557.001",
+      affectedAsset: tenant.networkAssets.find((a) => a.trustState === "Rogue")?.ip ?? "10.10.20.15",
+      status: "open",
+      assignee: "SOC L2 Queue",
+      playbookId: "PB-ROGUE-03",
+      linkedApprovalId: null,
+      notes: [
+        {
+          atUtc: now,
+          actor: "Sanad SiteSensor",
+          text: "تم رصد استجابات UDP/5355 غير مصرحة من عنوان MAC غير موجود في سجل AD Computers.",
+        },
+      ],
+      createdAtUtc: now,
+      updatedAtUtc: now,
+    },
+    {
+      id: `INC-${tenant.slug.slice(0, 3).toUpperCase()}-102`,
+      titleAr: "محاولات اتصال متكررة على قاعدة فايروول مفتوحة (WAN -> LAN)",
+      titleEn: "Exposed WAN-to-LAN Permissive Firewall Policy Hits",
+      summaryAr: "ارتفاع غير طبيعي في الضربات الواردة من الإنترنت على قاعدة مفتوحة بدون فحص IPS/UTM.",
+      source: "Firewall",
+      severity: "critical",
+      mitreTactic: "Initial Access",
+      mitreTechnique: "T1133",
+      affectedAsset: tenant.firewalls[0]?.model ?? "FortiGate 100F",
+      status: "investigating",
+      assignee: "SOC L2 Queue",
+      playbookId: "PB-FW-04",
+      linkedApprovalId: null,
+      notes: [
+        {
+          atUtc: now,
+          actor: "Sanad 5-Tuple Solver",
+          text: "القاعدة #14 تسمح بالمرور بدون UTM أو تقييد منفذ — يوصى بتشغيل خطة PB-FW-04.",
+        },
+      ],
+      createdAtUtc: now,
+      updatedAtUtc: now,
+    },
+    {
+      id: `INC-${tenant.slug.slice(0, 3).toUpperCase()}-103`,
+      titleAr: "حساب موظف سابق نشط مع صلاحية VPN وملفات حساسة",
+      titleEn: "Dormant Former Employee Account with Active VPN",
+      summaryAr: "حساب لم يسجل دخولاً منذ أكثر من 90 يوماً وما زال مفعّلاً داخل مجموعة VPN-Users.",
+      source: "AD",
+      severity: "high",
+      mitreTactic: "Initial Access",
+      mitreTechnique: "T1078",
+      affectedAsset: tenant.adUsers.find((u) => u.daysSinceLogon >= 60)?.samAccountName ?? "a.samir",
+      status: "open",
+      assignee: "IAM Triage",
+      playbookId: "PB-CRED-02",
+      linkedApprovalId: null,
+      notes: [],
+      createdAtUtc: now,
+      updatedAtUtc: now,
+    },
+    {
+      id: `INC-${tenant.slug.slice(0, 3).toUpperCase()}-104`,
+      titleAr: "خطر تشفير النسخ الاحتياطي (سيرفر الباك أب منضم للدومين ومتأخر)",
+      titleEn: "Backup Host Ransomware Exposure & Stale Snapshot",
+      summaryAr: "سيرفر النسخ الاحتياطي منضم لنفس الدومين ولم تكتمل آخر نسخة احتياطية بنجاح.",
+      source: "Backup",
+      severity: "high",
+      mitreTactic: "Impact",
+      mitreTechnique: "T1490",
+      affectedAsset: tenant.backup.hostName,
+      status: "open",
+      assignee: "Backup Ops",
+      playbookId: "PB-RANSOM-01",
+      linkedApprovalId: null,
+      notes: [],
+      createdAtUtc: now,
+      updatedAtUtc: now,
+    },
+  ];
+
+  for (const inc of initial) {
+    insertSocIncident({ ...inc, tenantSlug: tenant.slug });
+  }
+}
+
+function mapIncidentRow(r: Record<string, unknown>): DbSocIncident {
+  return {
+    id: String(r.id),
+    tenantSlug: String(r.tenant_slug),
+    titleAr: String(r.title_ar),
+    titleEn: String(r.title_en),
+    summaryAr: String(r.summary_ar),
+    source: String(r.source) as DbSocIncident["source"],
+    severity: String(r.severity) as SeverityKind,
+    mitreTactic: String(r.mitre_tactic),
+    mitreTechnique: String(r.mitre_technique),
+    affectedAsset: String(r.affected_asset),
+    status: String(r.status) as DbSocIncident["status"],
+    assignee: String(r.assignee),
+    playbookId: r.playbook_id ? String(r.playbook_id) : null,
+    linkedApprovalId: r.linked_approval_id ? String(r.linked_approval_id) : null,
+    notes: JSON.parse(String(r.notes_json || "[]")),
+    createdAtUtc: String(r.created_at_utc),
+    updatedAtUtc: String(r.updated_at_utc),
+  };
+}
+
+export function listSocIncidents(tenantSlug: string): DbSocIncident[] {
+  const rows = db
+    .prepare("SELECT * FROM security_incidents WHERE tenant_slug = ? ORDER BY updated_at_utc DESC")
+    .all(tenantSlug) as Record<string, unknown>[];
+  return rows.map(mapIncidentRow);
+}
+
+export function getSocIncidentById(tenantSlug: string, id: string): DbSocIncident | null {
+  const row = db
+    .prepare("SELECT * FROM security_incidents WHERE tenant_slug = ? AND id = ?")
+    .get(tenantSlug, id) as Record<string, unknown> | undefined;
+  return row ? mapIncidentRow(row) : null;
+}
+
+export function insertSocIncident(inc: DbSocIncident): DbSocIncident {
+  db.prepare(
+    `INSERT OR IGNORE INTO security_incidents (
+      id, tenant_slug, title_ar, title_en, summary_ar, source, severity,
+      mitre_tactic, mitre_technique, affected_asset, status, assignee,
+      playbook_id, linked_approval_id, notes_json, created_at_utc, updated_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    inc.id,
+    inc.tenantSlug,
+    inc.titleAr,
+    inc.titleEn,
+    inc.summaryAr,
+    inc.source,
+    inc.severity,
+    inc.mitreTactic,
+    inc.mitreTechnique,
+    inc.affectedAsset,
+    inc.status,
+    inc.assignee,
+    inc.playbookId,
+    inc.linkedApprovalId,
+    JSON.stringify(inc.notes),
+    inc.createdAtUtc,
+    inc.updatedAtUtc
+  );
+  return inc;
+}
+
+export function updateSocIncident(params: {
+  tenantSlug: string;
+  id: string;
+  status?: DbSocIncident["status"];
+  assignee?: string;
+  linkedApprovalId?: string;
+  note?: { actor: string; text: string };
+}): DbSocIncident | null {
+  const current = getSocIncidentById(params.tenantSlug, params.id);
+  if (!current) return null;
+  const now = new Date().toISOString();
+  const nextNotes = params.note
+    ? [...current.notes, { atUtc: now, actor: params.note.actor, text: params.note.text }]
+    : current.notes;
+  db.prepare(
+    `UPDATE security_incidents
+     SET status = ?, assignee = ?, linked_approval_id = ?, notes_json = ?, updated_at_utc = ?
+     WHERE tenant_slug = ? AND id = ?`
+  ).run(
+    params.status ?? current.status,
+    params.assignee ?? current.assignee,
+    params.linkedApprovalId ?? current.linkedApprovalId,
+    JSON.stringify(nextNotes),
+    now,
+    params.tenantSlug,
+    params.id
+  );
+  return getSocIncidentById(params.tenantSlug, params.id);
+}
+
+// ================= SITESENSOR PROVISIONING & SIGNED JOB QUEUE =================
+export interface SensorJobRecord {
+  id: string;
+  tenantSlug: string;
+  approvalId: string;
+  actionCode: string;
+  targetScope: string;
+  payloadSha256: string;
+  status: "queued" | "dispatched" | "completed" | "failed";
+  transcript: string | null;
+  executedBySensor: string | null;
+  createdAtUtc: string;
+  completedAtUtc: string | null;
+}
+
+export interface AgentSensorRow {
+  agentId: string;
+  tenantSlug: string;
+  lastSeq: number;
+  revoked: boolean;
+  lastHeartbeatUtc: string;
+}
+
+export function listAgentSensorsForTenant(tenantSlug: string): AgentSensorRow[] {
+  const rows = db
+    .prepare("SELECT agent_id, tenant_slug, last_seq, revoked, last_heartbeat_utc FROM agent_sensors WHERE tenant_slug = ? ORDER BY agent_id ASC")
+    .all(tenantSlug) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    agentId: String(r.agent_id),
+    tenantSlug: String(r.tenant_slug),
+    lastSeq: Number(r.last_seq),
+    revoked: Number(r.revoked) === 1,
+    lastHeartbeatUtc: String(r.last_heartbeat_utc),
+  }));
+}
+
+export function enrollTenantSensor(params: {
+  tenantSlug: string;
+  siteNameAr: string;
+  siteNameEn: string;
+  hostName: string;
+  mode: "ReadOnlyAssessor" | "DelegatedOperator";
+}): { agentId: string; oneTimeToken: string; lastSeq: number; lastHeartbeatUtc: string } {
+  const agentId = `SNS-${params.tenantSlug.slice(0, 3).toUpperCase()}-${crypto.randomInt(100, 999)}`;
+  const oneTimeToken = `snd_sensor_${crypto.randomBytes(24).toString("base64url")}`;
+  const tokenHash = hashOpaqueToken(oneTimeToken);
+  const now = new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO agent_sensors (agent_id, tenant_slug, token_hash, last_seq, revoked, last_heartbeat_utc)
+     VALUES (?, ?, ?, 1, 0, ?)`
+  ).run(agentId, params.tenantSlug, tokenHash, now);
+
+  const tenant = getTenantBySlug(params.tenantSlug);
+  if (tenant) {
+    tenant.sensors.push({
+      id: agentId,
+      siteNameAr: params.siteNameAr,
+      siteNameEn: params.siteNameEn,
+      hostName: params.hostName,
+      version: "v2.0.0 (.NET 10 Native Service)",
+      mode: params.mode,
+      transport: "gRPC-mTLS",
+      lastSeq: 1,
+      lastHeartbeatUtc: now,
+      online: true,
+      dpapiBufferEntries: 0,
+    });
+    saveTenantState(tenant);
+  }
+
+  return { agentId, oneTimeToken, lastSeq: 1, lastHeartbeatUtc: now };
+}
+
+export function revokeTenantSensor(tenantSlug: string, agentId: string): boolean {
+  const res = db
+    .prepare("UPDATE agent_sensors SET revoked = 1 WHERE tenant_slug = ? AND agent_id = ?")
+    .run(tenantSlug, agentId);
+  if (Number(res.changes) === 0) return false;
+  const tenant = getTenantBySlug(tenantSlug);
+  if (tenant) {
+    for (const s of tenant.sensors) {
+      if (s.id === agentId) s.online = false;
+    }
+    saveTenantState(tenant);
+  }
+  return true;
+}
+
+export function bumpSensorHeartbeatInTenant(tenantSlug: string, agentId: string): { lastSeq: number; lastHeartbeatUtc: string } | null {
+  const row = db
+    .prepare("SELECT last_seq, revoked FROM agent_sensors WHERE tenant_slug = ? AND agent_id = ?")
+    .get(tenantSlug, agentId) as { last_seq: number; revoked: number } | undefined;
+  if (!row || row.revoked === 1) return null;
+  const nextSeq = row.last_seq + 1;
+  const now = new Date().toISOString();
+  db.prepare("UPDATE agent_sensors SET last_seq = ?, last_heartbeat_utc = ? WHERE agent_id = ?").run(
+    nextSeq,
+    now,
+    agentId
+  );
+  const tenant = getTenantBySlug(tenantSlug);
+  if (tenant) {
+    for (const s of tenant.sensors) {
+      if (s.id === agentId) {
+        s.lastSeq = nextSeq;
+        s.lastHeartbeatUtc = now;
+        s.online = true;
+      }
+    }
+    saveTenantState(tenant);
+  }
+  return { lastSeq: nextSeq, lastHeartbeatUtc: now };
+}
+
+export function verifyAgentCredentials(agentId: string, presentedToken: string): { valid: boolean; tenantSlug?: string } {
+  const row = db.prepare("SELECT tenant_slug, token_hash, revoked FROM agent_sensors WHERE agent_id = ?").get(agentId) as
+    | { tenant_slug: string; token_hash: string; revoked: number }
+    | undefined;
+  if (!row || row.revoked === 1) return { valid: false };
+  const presentedHash = hashOpaqueToken(presentedToken);
+  const expectedBuf = Buffer.from(row.token_hash, "utf8");
+  const actualBuf = Buffer.from(presentedHash, "utf8");
+  if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+    return { valid: false };
+  }
+  return { valid: true, tenantSlug: row.tenant_slug };
+}
+
+export function enqueueSensorJob(params: {
+  tenantSlug: string;
+  approvalId: string;
+  actionCode: string;
+  targetScope: string;
+  payloadSha256: string;
+}): SensorJobRecord {
+  const job: SensorJobRecord = {
+    id: `JOB-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+    tenantSlug: params.tenantSlug,
+    approvalId: params.approvalId,
+    actionCode: params.actionCode,
+    targetScope: params.targetScope,
+    payloadSha256: params.payloadSha256,
+    status: "queued",
+    transcript: null,
+    executedBySensor: null,
+    createdAtUtc: new Date().toISOString(),
+    completedAtUtc: null,
+  };
+  db.prepare(
+    `INSERT INTO sensor_jobs (
+      id, tenant_slug, approval_id, action_code, target_scope, payload_sha256,
+      status, transcript, executed_by_sensor, created_at_utc, completed_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL)`
+  ).run(
+    job.id,
+    job.tenantSlug,
+    job.approvalId,
+    job.actionCode,
+    job.targetScope,
+    job.payloadSha256,
+    job.status,
+    job.createdAtUtc
+  );
+  return job;
+}
+
+export function listSensorJobs(tenantSlug: string): SensorJobRecord[] {
+  const rows = db
+    .prepare("SELECT * FROM sensor_jobs WHERE tenant_slug = ? ORDER BY created_at_utc DESC LIMIT 40")
+    .all(tenantSlug) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    tenantSlug: String(r.tenant_slug),
+    approvalId: String(r.approval_id),
+    actionCode: String(r.action_code),
+    targetScope: String(r.target_scope),
+    payloadSha256: String(r.payload_sha256),
+    status: String(r.status) as SensorJobRecord["status"],
+    transcript: r.transcript ? String(r.transcript) : null,
+    executedBySensor: r.executed_by_sensor ? String(r.executed_by_sensor) : null,
+    createdAtUtc: String(r.created_at_utc),
+    completedAtUtc: r.completed_at_utc ? String(r.completed_at_utc) : null,
+  }));
+}
+
+export function completeSensorJob(params: {
+  tenantSlug: string;
+  jobId: string;
+  sensorId: string;
+  transcript: string;
+  success: boolean;
+}): SensorJobRecord | null {
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `UPDATE sensor_jobs
+       SET status = ?, transcript = ?, executed_by_sensor = ?, completed_at_utc = ?
+       WHERE tenant_slug = ? AND id = ?`
+    )
+    .run(
+      params.success ? "completed" : "failed",
+      params.transcript,
+      params.sensorId,
+      now,
+      params.tenantSlug,
+      params.jobId
+    );
+  if (Number(res.changes) === 0) return null;
+  const rows = listSensorJobs(params.tenantSlug);
+  return rows.find((j) => j.id === params.jobId) ?? null;
+}
+
+// ================= OUTBOUND WEBHOOK CHANNELS (SSRF-SAFE, MASKED) =================
+export interface TenantWebhookRecord {
+  id: string;
+  tenantSlug: string;
+  channelType: "telegram" | "teams" | "slack" | "webhook";
+  label: string;
+  maskedUrl: string;
+  events: string[];
+  enabled: boolean;
+  lastDispatchedUtc: string | null;
+  createdAtUtc: string;
+}
+
+export function listTenantWebhooks(tenantSlug: string): TenantWebhookRecord[] {
+  const rows = db
+    .prepare("SELECT * FROM tenant_webhooks WHERE tenant_slug = ? ORDER BY created_at_utc DESC")
+    .all(tenantSlug) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    tenantSlug: String(r.tenant_slug),
+    channelType: String(r.channel_type) as TenantWebhookRecord["channelType"],
+    label: String(r.label),
+    maskedUrl: String(r.masked_url),
+    events: JSON.parse(String(r.events_json || "[]")),
+    enabled: Number(r.enabled) === 1,
+    lastDispatchedUtc: r.last_dispatched_utc ? String(r.last_dispatched_utc) : null,
+    createdAtUtc: String(r.created_at_utc),
+  }));
+}
+
+export function insertTenantWebhook(params: {
+  tenantSlug: string;
+  channelType: "telegram" | "teams" | "slack" | "webhook";
+  label: string;
+  rawUrl: string;
+  events: string[];
+}): TenantWebhookRecord {
+  const parsed = new URL(params.rawUrl);
+  const maskedUrl = `${parsed.protocol}//${parsed.hostname}/***[SEALED]`;
+  const record: TenantWebhookRecord = {
+    id: `WH-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+    tenantSlug: params.tenantSlug,
+    channelType: params.channelType,
+    label: params.label,
+    maskedUrl,
+    events: params.events,
+    enabled: true,
+    lastDispatchedUtc: null,
+    createdAtUtc: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO tenant_webhooks (
+      id, tenant_slug, channel_type, label, masked_url, url_hash, events_json, enabled, last_dispatched_utc, created_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)`
+  ).run(
+    record.id,
+    record.tenantSlug,
+    record.channelType,
+    record.label,
+    record.maskedUrl,
+    hashOpaqueToken(params.rawUrl),
+    JSON.stringify(record.events),
+    record.createdAtUtc
+  );
+  return record;
+}
+
+export function deleteTenantWebhook(tenantSlug: string, webhookId: string): boolean {
+  const res = db
+    .prepare("DELETE FROM tenant_webhooks WHERE tenant_slug = ? AND id = ?")
+    .run(tenantSlug, webhookId);
+  return Number(res.changes) > 0;
+}
+
+// ================= MCP JSON-RPC 2.0 INVOCATION LOG =================
+export interface McpInvocationRecord {
+  id: string;
+  tenantSlug: string;
+  actor: string;
+  toolName: string;
+  accessMode: "read_only" | "approval_gated";
+  status: string;
+  approvalId: string | null;
+  durationMs: number;
+  createdAtUtc: string;
+}
+
+export function recordMcpInvocation(params: Omit<McpInvocationRecord, "id" | "createdAtUtc">): McpInvocationRecord {
+  const rec: McpInvocationRecord = {
+    ...params,
+    id: `MCP-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+    createdAtUtc: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO mcp_invocations (
+      id, tenant_slug, actor, tool_name, access_mode, status, approval_id, duration_ms, created_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    rec.id,
+    rec.tenantSlug,
+    rec.actor,
+    rec.toolName,
+    rec.accessMode,
+    rec.status,
+    rec.approvalId,
+    rec.durationMs,
+    rec.createdAtUtc
+  );
+  return rec;
+}
+
+export function listMcpInvocations(tenantSlug: string): McpInvocationRecord[] {
+  const rows = db
+    .prepare("SELECT * FROM mcp_invocations WHERE tenant_slug = ? ORDER BY created_at_utc DESC LIMIT 25")
+    .all(tenantSlug) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    tenantSlug: String(r.tenant_slug),
+    actor: String(r.actor),
+    toolName: String(r.tool_name),
+    accessMode: String(r.access_mode) as McpInvocationRecord["accessMode"],
+    status: String(r.status),
+    approvalId: r.approval_id ? String(r.approval_id) : null,
+    durationMs: Number(r.duration_ms),
+    createdAtUtc: String(r.created_at_utc),
+  }));
+}
+

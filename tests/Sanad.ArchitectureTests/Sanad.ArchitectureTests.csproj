@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sanad.ArchitectureTests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <ProjectReference Include="..\..\src\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\Hosts\Sanad.Api\Sanad.Api.csproj" />
+    <ProjectReference Include="..\..\src\Agent\Sanad.SiteSensor\Sanad.SiteSensor.csproj" />
+  </ItemGroup>
+</Project>

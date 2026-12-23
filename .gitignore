@@ -7,3 +7,12 @@ coverage/
 data/
 .env*
 !.env.example
+bin/
+obj/
+.next/
+.vs/
+*.user
+*.suo
+.playwright-cli/
+.nuget/
+

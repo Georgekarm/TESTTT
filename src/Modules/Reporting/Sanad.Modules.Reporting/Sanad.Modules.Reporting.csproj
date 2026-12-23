@@ -1,0 +1,11 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sanad.Modules.Reporting</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Outbox\Sanad.BuildingBlocks.Outbox.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Crypto\Sanad.BuildingBlocks.Crypto.csproj" />
+    <ProjectReference Include="..\Sanad.Modules.Reporting.Contracts\Sanad.Modules.Reporting.Contracts.csproj" />
+  </ItemGroup>
+</Project>

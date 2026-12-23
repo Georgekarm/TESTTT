@@ -13,8 +13,8 @@ import {
 import Link from "next/link";
 import { SanadLogo } from "@orig/components/brand/SanadLogo";
 import { useSanad } from "@orig/lib/sanad-store";
-import { api, setAuthToken } from "../lib/api";
-import type { AuthUser } from "../lib/types";
+import { api, setAuthToken } from "@orig/lib/api";
+import type { AuthUser } from "@orig/lib/types";
 
 interface SignInViewProps {
   onAuthenticated: (user: AuthUser) => void;

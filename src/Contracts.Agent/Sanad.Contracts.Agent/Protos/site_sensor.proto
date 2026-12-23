@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+option csharp_namespace = "Sanad.Contracts.Agent.Grpc";
+
+package sanad.agent.v1;
+
+service SiteSensorGateway {
+  rpc ConnectStream (stream SensorMessage) returns (stream ControlPlaneMessage);
+}
+
+message SensorMessage {
+  string agent_id = 1;
+  string site_id = 2;
+  int64 sequence_number = 3;
+  int64 sent_at_utc_unix_ms = 4;
+
+  oneof payload {
+    HeartbeatPayload heartbeat = 10;
+    TelemetryBatchPayload telemetry = 11;
+    ActionOutcomePayload action_outcome = 12;
+  }
+}
+
+message HeartbeatPayload {
+  string sensor_version = 1;
+  string operating_mode = 2;
+  int32 buffered_offline_items = 3;
+}
+
+message TelemetryBatchPayload {
+  string collector_name = 1;
+  string payload_json = 2;
+  string sha256_hex = 3;
+}
+
+message ActionOutcomePayload {
+  string envelope_id = 1;
+  bool succeeded = 2;
+  string summary = 3;
+  string before_snapshot_json = 4;
+  string after_snapshot_json = 5;
+}
+
+message ControlPlaneMessage {
+  string message_id = 1;
+
+  oneof payload {
+    AckPayload ack = 10;
+    DispatchActionPayload dispatch_action = 11;
+    RevokeSensorPayload revoke_sensor = 12;
+  }
+}
+
+message AckPayload {
+  int64 acknowledged_sequence = 1;
+  bool accepted = 2;
+  string rejection_reason = 3;
+}
+
+message DispatchActionPayload {
+  string signed_envelope_json = 1;
+}
+
+message RevokeSensorPayload {
+  string reason = 1;
+}

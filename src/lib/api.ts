@@ -343,4 +343,239 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  // ================= PHASE 2: SOC INCIDENTS, IOC HUNTING & PLAYBOOKS =================
+  listSocIncidents: (slug: string) =>
+    apiFetch<{
+      incidents: {
+        id: string;
+        tenantSlug: string;
+        titleAr: string;
+        titleEn: string;
+        summaryAr: string;
+        source: string;
+        severity: "critical" | "high" | "warning" | "secure" | "info";
+        mitreTactic: string;
+        mitreTechnique: string;
+        affectedAsset: string;
+        status: "open" | "investigating" | "contained" | "closed";
+        assignee: string;
+        playbookId: string | null;
+        linkedApprovalId: string | null;
+        notes: { atUtc: string; actor: string; text: string }[];
+        createdAtUtc: string;
+        updatedAtUtc: string;
+      }[];
+      playbooks: {
+        id: string;
+        code: string;
+        nameAr: string;
+        nameEn: string;
+        mitreTactic: string;
+        mitreTechnique: string;
+        riskTier: ActionRiskTier;
+        actionCode: string;
+        descriptionAr: string;
+        stepsAr: string[];
+        stepsEn: string[];
+      }[];
+    }>(`/api/v1/tenants/${encodeURIComponent(slug)}/soc/incidents`),
+
+  updateSocIncident: (
+    slug: string,
+    id: string,
+    body: { status?: "open" | "investigating" | "contained" | "closed"; note?: string; assignee?: string }
+  ) =>
+    apiFetch<{ incident: unknown }>(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/soc/incidents/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }
+    ),
+
+  runIocHunt: (slug: string, body: { indicator?: string; escalateHitId?: string }) =>
+    apiFetch<{
+      hits: {
+        id: string;
+        indicator: string;
+        indicatorType: string;
+        severity: "critical" | "high" | "warning" | "secure" | "info";
+        mitreTactic: string;
+        mitreTechnique: string;
+        matchedAsset: string;
+        titleAr: string;
+        titleEn: string;
+        evidenceAr: string;
+        recommendedPlaybookId: string;
+      }[];
+      createdIncident: unknown | null;
+    }>(`/api/v1/tenants/${encodeURIComponent(slug)}/soc/hunt`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  runSocPlaybook: (
+    slug: string,
+    body: { playbookId: string; targetAsset: string; incidentId?: string }
+  ) =>
+    apiFetch<{ approval: ActionApprovalItem; incident: unknown | null }>(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/soc/playbooks/run`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
+
+  // ================= PHASE 2: MCP JSON-RPC 2.0 =================
+  getMcpHistory: (slug: string) =>
+    apiFetch<{
+      protocolVersion: string;
+      serverInfo: { name: string; version: string };
+      tools: {
+        name: string;
+        category: string;
+        accessMode: "read_only" | "approval_gated";
+        titleAr: string;
+        descriptionAr: string;
+        descriptionEn: string;
+        inputSchema: {
+          type: "object";
+          properties: Record<string, { type: string; description: string; default?: string }>;
+          required: string[];
+        };
+      }[];
+      invocations: {
+        id: string;
+        actor: string;
+        toolName: string;
+        accessMode: "read_only" | "approval_gated";
+        status: string;
+        approvalId: string | null;
+        durationMs: number;
+        createdAtUtc: string;
+      }[];
+    }>(`/api/v1/tenants/${encodeURIComponent(slug)}/mcp/history`),
+
+  callMcpRpc: (
+    slug: string,
+    rpcPayload: { jsonrpc: "2.0"; id: string | number; method: string; params?: Record<string, unknown> }
+  ) =>
+    apiFetch<{ jsonrpc: "2.0"; id: string | number | null; result?: unknown; error?: { code: number; message: string } }>(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/mcp`,
+      {
+        method: "POST",
+        body: JSON.stringify(rpcPayload),
+      }
+    ),
+
+  // ================= PHASE 2: SITESENSOR & JOB QUEUE =================
+  getTenantSensors: (slug: string) =>
+    apiFetch<{
+      sensors: {
+        id: string;
+        siteNameAr: string;
+        siteNameEn: string;
+        hostName: string;
+        version: string;
+        mode: "ReadOnlyAssessor" | "DelegatedOperator";
+        transport: string;
+        lastSeq: number;
+        lastHeartbeatUtc: string;
+        online: boolean;
+        revoked: boolean;
+        dpapiBufferEntries: number;
+      }[];
+      jobs: {
+        id: string;
+        approvalId: string;
+        actionCode: string;
+        targetScope: string;
+        payloadSha256: string;
+        status: "queued" | "dispatched" | "completed" | "failed";
+        transcript: string | null;
+        executedBySensor: string | null;
+        createdAtUtc: string;
+        completedAtUtc: string | null;
+      }[];
+    }>(`/api/v1/tenants/${encodeURIComponent(slug)}/sensors`),
+
+  enrollSensor: (
+    slug: string,
+    body: { siteNameAr: string; hostName: string; mode: "ReadOnlyAssessor" | "DelegatedOperator" }
+  ) =>
+    apiFetch<{ agentId: string; oneTimeToken: string; lastSeq: number; lastHeartbeatUtc: string }>(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/sensors/enroll`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
+
+  revokeSensor: (slug: string, agentId: string) =>
+    apiFetch<{ revoked: boolean; agentId: string }>(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/sensors/${encodeURIComponent(agentId)}/revoke`,
+      { method: "POST" }
+    ),
+
+  pingSensor: (slug: string, agentId: string, executeNextQueuedJob = false) =>
+    apiFetch<{ lastSeq: number; lastHeartbeatUtc: string; completedJob: unknown | null }>(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/sensors/${encodeURIComponent(agentId)}/ping`,
+      {
+        method: "POST",
+        body: JSON.stringify({ executeNextQueuedJob }),
+      }
+    ),
+
+  // ================= PHASE 2: COMPLIANCE EVIDENCE EXPORT & WEBHOOKS =================
+  exportComplianceEvidence: async (slug: string, format: "csv" | "json"): Promise<string> => {
+    const res = await fetch(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/compliance/export?format=${format}`,
+      {
+        headers: inMemoryBearerToken ? { Authorization: `Bearer ${inMemoryBearerToken}` } : {},
+      }
+    );
+    if (!res.ok) throw new Error("Failed to export compliance evidence pack.");
+    return res.text();
+  },
+
+  listWebhooks: (slug: string) =>
+    apiFetch<{
+      webhooks: {
+        id: string;
+        channelType: "telegram" | "teams" | "slack" | "webhook";
+        label: string;
+        maskedUrl: string;
+        events: string[];
+        enabled: boolean;
+        lastDispatchedUtc: string | null;
+        createdAtUtc: string;
+      }[];
+    }>(`/api/v1/tenants/${encodeURIComponent(slug)}/webhooks`),
+
+  addWebhook: (
+    slug: string,
+    body: { channelType: "telegram" | "teams" | "slack" | "webhook"; label: string; url: string; events: string[] }
+  ) =>
+    apiFetch<{
+      webhook: {
+        id: string;
+        channelType: "telegram" | "teams" | "slack" | "webhook";
+        label: string;
+        maskedUrl: string;
+        events: string[];
+        enabled: boolean;
+        lastDispatchedUtc: string | null;
+        createdAtUtc: string;
+      };
+    }>(`/api/v1/tenants/${encodeURIComponent(slug)}/webhooks`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  deleteWebhook: (slug: string, id: string) =>
+    apiFetch<{ deleted: boolean }>(
+      `/api/v1/tenants/${encodeURIComponent(slug)}/webhooks/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    ),
 };

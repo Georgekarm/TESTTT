@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sanad.SiteSensor.Handlers</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.DirectoryServices.Protocols" />
+    <ProjectReference Include="..\..\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\Contracts.Agent\Sanad.Contracts.Agent\Sanad.Contracts.Agent.csproj" />
+  </ItemGroup>
+</Project>

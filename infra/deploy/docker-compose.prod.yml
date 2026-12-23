@@ -1,0 +1,68 @@
+name: sanad-prod
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: sanad-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SANAD_DOMAIN: ${SANAD_DOMAIN:?Set SANAD_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/etc/sanad/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - sanad-api
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: sanad-postgres-prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sanad_db}
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:?Set POSTGRES_SUPERUSER}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?Set POSTGRES_SUPERUSER_PASSWORD}
+    volumes:
+      - sanad_pgdata_prod:/var/lib/postgresql/data
+      - ../postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER} -d ${POSTGRES_DB:-sanad_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: sanad-redis-prod
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"]
+    volumes:
+      - sanad_redis_prod:/data
+
+  sanad-api:
+    image: sanad/api:latest
+    container_name: sanad-api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__PostgresRuntime: ${POSTGRES_RUNTIME_CS:?Set POSTGRES_RUNTIME_CS}
+      ConnectionStrings__Redis: "redis:6379,password=${REDIS_PASSWORD}"
+      VaultS3__Endpoint: ${CLOUDFLARE_R2_ENDPOINT:?Set CLOUDFLARE_R2_ENDPOINT}
+      VaultS3__BucketName: ${CLOUDFLARE_R2_BUCKET:-sanad-config-vault}
+      VaultS3__AccessKey: ${CLOUDFLARE_R2_ACCESS_KEY:?Set CLOUDFLARE_R2_ACCESS_KEY}
+      VaultS3__SecretKey: ${CLOUDFLARE_R2_SECRET_KEY:?Set CLOUDFLARE_R2_SECRET_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+volumes:
+  caddy_data:
+  caddy_config:
+  sanad_pgdata_prod:
+  sanad_redis_prod:

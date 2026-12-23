@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { navigateTo, usePathname, useSearchParams } from "next/navigation";
 import { SanadProvider } from "@orig/lib/sanad-store";
-import { AuthSessionProvider, useAuthSession } from "./lib/auth-context";
-import type { AuthUser } from "./lib/types";
+import { AuthSessionProvider, useAuthSession } from "@orig/lib/auth-context";
+import type { AuthUser } from "@orig/lib/types";
 
 // Exact Original Public & Marketing Pages
 import LandingPage from "@orig/app/page";
@@ -143,10 +143,10 @@ function AppRouter() {
 
 export default function App() {
   return (
-    <SanadProvider>
-      <AuthSessionProvider>
+    <AuthSessionProvider>
+      <SanadProvider>
         <AppRouter />
-      </AuthSessionProvider>
-    </SanadProvider>
+      </SanadProvider>
+    </AuthSessionProvider>
   );
 }

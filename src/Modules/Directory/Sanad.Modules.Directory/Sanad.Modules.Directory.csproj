@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sanad.Modules.Directory</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Outbox\Sanad.BuildingBlocks.Outbox.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Crypto\Sanad.BuildingBlocks.Crypto.csproj" />
+    <ProjectReference Include="..\..\..\BuildingBlocks\Sanad.BuildingBlocks.Persistence\Sanad.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="..\..\..\Contracts.Agent\Sanad.Contracts.Agent\Sanad.Contracts.Agent.csproj" />
+    <ProjectReference Include="..\Sanad.Modules.Directory.Contracts\Sanad.Modules.Directory.Contracts.csproj" />
+  </ItemGroup>
+</Project>

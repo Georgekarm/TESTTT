@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Sanad.Api</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <ProjectReference Include="..\..\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\BuildingBlocks\Sanad.BuildingBlocks.Outbox\Sanad.BuildingBlocks.Outbox.csproj" />
+    <ProjectReference Include="..\..\BuildingBlocks\Sanad.BuildingBlocks.Crypto\Sanad.BuildingBlocks.Crypto.csproj" />
+    <ProjectReference Include="..\..\BuildingBlocks\Sanad.BuildingBlocks.Persistence\Sanad.BuildingBlocks.Persistence.csproj" />
+    <ProjectReference Include="..\..\Contracts.Agent\Sanad.Contracts.Agent\Sanad.Contracts.Agent.csproj" />
+    <ProjectReference Include="..\..\Modules\Tenancy\Sanad.Modules.Tenancy\Sanad.Modules.Tenancy.csproj" />
+    <ProjectReference Include="..\..\Modules\Identity\Sanad.Modules.Identity\Sanad.Modules.Identity.csproj" />
+    <ProjectReference Include="..\..\Modules\AgentGateway\Sanad.Modules.AgentGateway\Sanad.Modules.AgentGateway.csproj" />
+    <ProjectReference Include="..\..\Modules\Directory\Sanad.Modules.Directory\Sanad.Modules.Directory.csproj" />
+    <ProjectReference Include="..\..\Modules\Actions\Sanad.Modules.Actions\Sanad.Modules.Actions.csproj" />
+    <ProjectReference Include="..\..\Modules\NetworkRadar\Sanad.Modules.NetworkRadar\Sanad.Modules.NetworkRadar.csproj" />
+    <ProjectReference Include="..\..\Modules\Firewall\Sanad.Modules.Firewall\Sanad.Modules.Firewall.csproj" />
+    <ProjectReference Include="..\..\Modules\Vault\Sanad.Modules.Vault\Sanad.Modules.Vault.csproj" />
+    <ProjectReference Include="..\..\Modules\Assessment\Sanad.Modules.Assessment\Sanad.Modules.Assessment.csproj" />
+    <ProjectReference Include="..\..\Modules\Copilot\Sanad.Modules.Copilot\Sanad.Modules.Copilot.csproj" />
+    <ProjectReference Include="..\..\Modules\Notifications\Sanad.Modules.Notifications\Sanad.Modules.Notifications.csproj" />
+    <ProjectReference Include="..\..\Modules\Reporting\Sanad.Modules.Reporting\Sanad.Modules.Reporting.csproj" />
+    <ProjectReference Include="..\..\Modules\Audit\Sanad.Modules.Audit\Sanad.Modules.Audit.csproj" />
+  </ItemGroup>
+</Project>

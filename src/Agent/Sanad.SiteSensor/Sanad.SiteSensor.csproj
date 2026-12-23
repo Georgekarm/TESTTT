@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup>
+    <RootNamespace>Sanad.SiteSensor</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <ProjectReference Include="..\..\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\BuildingBlocks\Sanad.BuildingBlocks.Crypto\Sanad.BuildingBlocks.Crypto.csproj" />
+    <ProjectReference Include="..\..\Contracts.Agent\Sanad.Contracts.Agent\Sanad.Contracts.Agent.csproj" />
+    <ProjectReference Include="..\Sanad.SiteSensor.Handlers\Sanad.SiteSensor.Handlers.csproj" />
+  </ItemGroup>
+</Project>

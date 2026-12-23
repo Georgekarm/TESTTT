@@ -10,6 +10,7 @@ import {
 import {
   containsUnsafePayload,
   isSafeManagementIpv4,
+  isSafePublicHttpsUrl,
   isSuspiciousReconPath,
   isValidIpv4,
   neutralizeCsvCell,
@@ -24,6 +25,17 @@ import {
   analyzePowerShellScript,
   validateCustomGpoRule,
 } from "./src/lib/powershell-guard";
+import {
+  buildPlaybookExecutionPlan,
+  canAccessTenant,
+  canManageSecuritySettings,
+  isValidIncidentTransition,
+  runDeterministicIocHunt,
+  SANAD_MCP_TOOLS,
+  SOC_PLAYBOOKS,
+  validateJsonRpcRequest,
+  type IncidentStatus,
+} from "./src/lib/soc-mcp";
 import type { ActionRiskTier, FirewallDeviceItem, FirewallVendor } from "./src/lib/types";
 import {
   buildOtpAuthUri,
@@ -38,34 +50,50 @@ import {
 } from "./server/crypto";
 import {
   appendAuditEntry,
+  bumpSensorHeartbeatInTenant,
+  completeSensorJob,
   confirmUserTotp,
   consumeApprovalChallenge,
   createApprovalRecord,
+  deleteTenantWebhook,
+  enrollTenantSensor,
   findUserByEmail,
   findUserById,
   getApprovalById,
   getMspFleetSummary,
+  getSocIncidentById,
   getTenantAuditLedger,
   getTenantBySlug,
   hasAdminUser,
   initSeedDataIfEmpty,
   insertCustomGpo,
   insertPowerShellScript,
+  insertSocIncident,
+  insertTenantWebhook,
   insertUser,
   isJwtRevoked,
   issueApprovalChallenge,
+  listAgentSensorsForTenant,
   listCustomGpos,
+  listMcpInvocations,
   listPowerShellScripts,
+  listSensorJobs,
+  listSocIncidents,
   listTenantApprovals,
+  listTenantWebhooks,
+  recordMcpInvocation,
   rejectApprovalRecord,
   revokeJwt,
+  revokeTenantSensor,
   rollbackApprovalRecord,
   saveTenantState,
   setPendingTotpSecret,
   signAndMaybeExecuteApproval,
   toPublicAuthUser,
   updateLastTotpStep,
+  updateSocIncident,
   validateAgentHeartbeat,
+  verifyAgentCredentials,
 } from "./server/db";
 
 interface AuthedRequest extends Request {
@@ -120,6 +148,27 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     return;
   }
   req.auth = payload;
+  next();
+}
+
+function requireTenantAccess(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.auth) {
+    res.status(401).json({ error: "Authentication required." });
+    return;
+  }
+  const slug = String(req.params.slug ?? "").trim();
+  if (!canAccessTenant({ role: req.auth.role, tid: req.auth.tid }, slug)) {
+    res.status(403).json({ error: "Tenant isolation policy: access denied to this workspace." });
+    return;
+  }
+  next();
+}
+
+function requireAdminRole(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.auth || !canManageSecuritySettings(req.auth.role)) {
+    res.status(403).json({ error: "Administrator role required for this security action." });
+    return;
+  }
   next();
 }
 
@@ -469,7 +518,9 @@ async function startServer(): Promise<void> {
     res.json({ clients: getMspFleetSummary() });
   });
 
-  // ================= TENANT WORKSPACE ENDPOINTS (STRICT AUTH + TENANT CHECK) =================
+  // ================= TENANT WORKSPACE ENDPOINTS (STRICT AUTH + TENANT ISOLATION) =================
+  app.use("/api/v1/tenants/:slug", requireAuth, requireTenantAccess);
+
   app.get("/api/v1/tenants/:slug/workspace", requireAuth, (req: AuthedRequest, res) => {
     const slug = String(req.params.slug ?? "").trim();
     const tenant = getTenantBySlug(slug);
@@ -1035,7 +1086,567 @@ async function startServer(): Promise<void> {
     res.status(201).json({ script, approvalId: approval.id, dryRunLines });
   });
 
-  // Authenticated SiteSensor Heartbeat Endpoint (Persisted Monotonic Sequence Gate)
+  // ================= PHASE 2: SOC INCIDENT TRIAGE, IOC HUNTING & PLAYBOOKS =================
+  app.get("/api/v1/tenants/:slug/soc/incidents", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    res.json({
+      incidents: listSocIncidents(slug),
+      playbooks: SOC_PLAYBOOKS,
+    });
+  });
+
+  app.patch("/api/v1/tenants/:slug/soc/incidents/:id", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const id = String(req.params.id ?? "").trim();
+    const current = getSocIncidentById(slug, id);
+    if (!current) {
+      res.status(404).json({ error: "Security incident not found." });
+      return;
+    }
+
+    const allowedStatuses = new Set<IncidentStatus>(["open", "investigating", "contained", "closed"]);
+    const nextStatus =
+      typeof req.body?.status === "string" && allowedStatuses.has(req.body.status as IncidentStatus)
+        ? (req.body.status as IncidentStatus)
+        : current.status;
+
+    if (!isValidIncidentTransition(current.status, nextStatus)) {
+      res.status(409).json({
+        error: `Invalid incident status transition (${current.status} -> ${nextStatus}).`,
+      });
+      return;
+    }
+
+    const rawNote = typeof req.body?.note === "string" ? sanitizePlainText(req.body.note).slice(0, 320) : "";
+    if (rawNote && containsUnsafePayload(rawNote)) {
+      res.status(400).json({ error: "Investigation note contains unsafe characters." });
+      return;
+    }
+    const rawAssignee =
+      typeof req.body?.assignee === "string" ? sanitizePlainText(req.body.assignee).slice(0, 80) : undefined;
+    if (rawAssignee && containsUnsafePayload(rawAssignee)) {
+      res.status(400).json({ error: "Invalid assignee name." });
+      return;
+    }
+
+    const updated = updateSocIncident({
+      tenantSlug: slug,
+      id,
+      status: nextStatus,
+      assignee: rawAssignee || req.auth!.name,
+      note: rawNote ? { actor: req.auth!.name, text: rawNote } : undefined,
+    });
+
+    appendAuditEntry({
+      tenantSlug: slug,
+      actor: req.auth!.name,
+      category: "assessment",
+      severity: nextStatus === "contained" || nextStatus === "closed" ? "secure" : "info",
+      titleAr: `تحديث حالة الحادث الأمني (${id}) إلى ${nextStatus}`,
+      titleEn: `Updated SOC incident (${id}) status to ${nextStatus}`,
+      detailAr: rawNote || `تغيير المرحلة من ${current.status} إلى ${nextStatus} على ${current.affectedAsset}.`,
+      detailEn: rawNote || `Transitioned ${current.status} -> ${nextStatus} for ${current.affectedAsset}.`,
+    });
+
+    res.json({ incident: updated });
+  });
+
+  app.post("/api/v1/tenants/:slug/soc/hunt", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const tenant = getTenantBySlug(slug);
+    if (!tenant) {
+      res.status(404).json({ error: "Tenant workspace not found." });
+      return;
+    }
+
+    const indicator = sanitizePlainText(String(req.body?.indicator ?? "")).slice(0, 120);
+    if (indicator && containsUnsafePayload(indicator)) {
+      res.status(400).json({ error: "Invalid IOC indicator." });
+      return;
+    }
+
+    const hits = runDeterministicIocHunt(tenant, indicator);
+    const escalateHitId = typeof req.body?.escalateHitId === "string" ? req.body.escalateHitId.trim() : "";
+    let createdIncident = null;
+
+    if (escalateHitId) {
+      const hit = hits.find((h) => h.id === escalateHitId);
+      if (hit) {
+        const now = new Date().toISOString();
+        createdIncident = insertSocIncident({
+          id: `INC-IOC-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+          tenantSlug: slug,
+          titleAr: hit.titleAr,
+          titleEn: hit.titleEn,
+          summaryAr: hit.evidenceAr,
+          source: "IOC-Hunt",
+          severity: hit.severity,
+          mitreTactic: hit.mitreTactic,
+          mitreTechnique: hit.mitreTechnique,
+          affectedAsset: hit.matchedAsset,
+          status: "investigating",
+          assignee: req.auth!.name,
+          playbookId: hit.recommendedPlaybookId,
+          linkedApprovalId: null,
+          notes: [{ atUtc: now, actor: req.auth!.name, text: `تصعيد تلقائي من مسح IOC (${hit.indicator})` }],
+          createdAtUtc: now,
+          updatedAtUtc: now,
+        });
+      }
+    }
+
+    res.json({ hits, createdIncident });
+  });
+
+  app.post("/api/v1/tenants/:slug/soc/playbooks/run", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const playbookId = String(req.body?.playbookId ?? "").trim();
+    const targetAsset = String(req.body?.targetAsset ?? "").trim();
+    const incidentId = typeof req.body?.incidentId === "string" ? req.body.incidentId.trim() : "";
+
+    const plan = buildPlaybookExecutionPlan(playbookId, targetAsset);
+    if (!plan) {
+      res.status(400).json({ error: "Invalid playbook ID or target asset." });
+      return;
+    }
+
+    const approval = createApprovalRecord({
+      tenantSlug: slug,
+      actionCode: plan.playbook.actionCode,
+      targetId: plan.target,
+      titleAr: `${plan.playbook.nameAr} — ${plan.target}`,
+      titleEn: `${plan.playbook.nameEn} — ${plan.target}`,
+      requestedBy: req.auth!.name,
+      riskTier: plan.playbook.riskTier,
+      dryRunLinesAr: plan.dryRunLinesAr,
+      dryRunLinesEn: plan.dryRunLinesEn,
+    });
+
+    let updatedIncident = null;
+    if (incidentId) {
+      updatedIncident = updateSocIncident({
+        tenantSlug: slug,
+        id: incidentId,
+        status: "investigating",
+        linkedApprovalId: approval.id,
+        note: {
+          actor: req.auth!.name,
+          text: `تم تجهيز خطة الاستجابة ${plan.playbook.id} وإرسال ظرف الموافقة (${approval.id}).`,
+        },
+      });
+    }
+
+    appendAuditEntry({
+      tenantSlug: slug,
+      actor: req.auth!.name,
+      category: "approval",
+      severity: plan.playbook.riskTier === "High" ? "warning" : "info",
+      titleAr: `تشغيل خطة استجابة SOC (${plan.playbook.id}) — بانتظار التوقيع (${approval.id})`,
+      titleEn: `Queued SOC Playbook (${plan.playbook.id}) — awaiting 3-Lock approval (${approval.id})`,
+      detailAr: `الهدف: ${plan.target} • تكتيك MITRE: ${plan.playbook.mitreTechnique}`,
+      detailEn: `Target: ${plan.target} · MITRE: ${plan.playbook.mitreTechnique}`,
+    });
+
+    res.status(201).json({ approval, incident: updatedIncident });
+  });
+
+  // ================= PHASE 2: MCP (MODEL CONTEXT PROTOCOL — JSON-RPC 2.0, ZERO AI) =================
+  app.get("/api/v1/tenants/:slug/mcp/history", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    res.json({
+      protocolVersion: "2025-03-26",
+      serverInfo: { name: "sanad-control-plane-mcp", version: "2.0.0" },
+      tools: SANAD_MCP_TOOLS,
+      invocations: listMcpInvocations(slug),
+    });
+  });
+
+  app.post("/api/v1/tenants/:slug/mcp", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const tenant = getTenantBySlug(slug);
+    if (!tenant) {
+      res.status(404).json({ error: "Tenant workspace not found." });
+      return;
+    }
+
+    const started = Date.now();
+    const check = validateJsonRpcRequest(req.body);
+    if (!check.valid || !check.request) {
+      res.status(400).json(check.errorResponse);
+      return;
+    }
+
+    const { id, method, params } = check.request;
+
+    if (method === "initialize") {
+      res.json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: "2025-03-26",
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: "sanad-control-plane-mcp", version: "2.0.0" },
+          governance: { zeroRawShell: true, threeLockApprovalEnforced: true, aiModelsAttached: false },
+        },
+      });
+      return;
+    }
+
+    if (method === "tools/list") {
+      res.json({
+        jsonrpc: "2.0",
+        id,
+        result: { tools: SANAD_MCP_TOOLS },
+      });
+      return;
+    }
+
+    // tools/call
+    const toolName = typeof params?.name === "string" ? params.name.trim() : "";
+    const args =
+      params?.arguments && typeof params.arguments === "object"
+        ? (params.arguments as Record<string, unknown>)
+        : {};
+    const toolDef = SANAD_MCP_TOOLS.find((t) => t.name === toolName);
+    if (!toolDef) {
+      res.status(400).json({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32602, message: `Unknown MCP tool: ${toolName}` },
+      });
+      return;
+    }
+
+    let toolOutput: Record<string, unknown> = {};
+    let approvalId: string | null = null;
+    let statusLabel = "ok";
+
+    if (toolName === "sanad.ad.list_risky_users") {
+      const minDays = Number(args.minInactiveDays ?? 60) || 60;
+      const risky = tenant.adUsers.filter(
+        (u) => u.isShadowAdmin || (u.enabled && u.daysSinceLogon >= minDays)
+      );
+      toolOutput = { tenantSlug: slug, minInactiveDays: minDays, riskyCount: risky.length, users: risky };
+    } else if (toolName === "sanad.firewall.analyze_anomalies") {
+      const byDevice = tenant.firewalls.map((fw) => ({
+        deviceId: fw.id,
+        vendor: fw.vendor,
+        model: fw.model,
+        anomalies: analyzeFirewallAnomalies(fw.rules),
+      }));
+      toolOutput = { tenantSlug: slug, devicesScanned: byDevice.length, results: byDevice };
+    } else if (toolName === "sanad.gpo.list_policies") {
+      toolOutput = {
+        tenantSlug: slug,
+        baselinePolicies: tenant.gpos,
+        customPolicies: listCustomGpos(slug),
+      };
+    } else if (toolName === "sanad.soc.hunt_iocs") {
+      const indicator = sanitizePlainText(String(args.indicator ?? "")).slice(0, 120);
+      const hits = runDeterministicIocHunt(tenant, indicator);
+      toolOutput = { tenantSlug: slug, indicator: indicator || "*", totalHits: hits.length, hits };
+    } else if (toolName === "sanad.audit.verify_chain") {
+      const ledger = getTenantAuditLedger(slug);
+      toolOutput = {
+        tenantSlug: slug,
+        verified: ledger.verified,
+        totalEntries: ledger.entries.length,
+        latestHash: ledger.entries[0]?.entryHash ?? null,
+      };
+    } else if (toolName === "sanad.ad.offboard_user") {
+      const sam = sanitizePlainText(String(args.samAccountName ?? "")).slice(0, 64);
+      if (!sam || containsUnsafePayload(sam)) {
+        res.status(400).json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Valid samAccountName is required." },
+        });
+        return;
+      }
+      const approval = createApprovalRecord({
+        tenantSlug: slug,
+        actionCode: "AD.OffboardUserFull",
+        targetId: sam,
+        titleAr: `[MCP] عزل حساب المستخدم (${sam}) وسحب VPN والمجموعات`,
+        titleEn: `[MCP] Full offboarding for AD account (${sam})`,
+        requestedBy: `${req.auth!.name} via MCP`,
+        riskTier: "Medium",
+        dryRunLinesAr: [
+          `[MCP Tool: sanad.ad.offboard_user]`,
+          `- Disable-ADAccount -Identity "${sam}"`,
+          `- Move-ADObject "${sam}" -> OU=Quarantine`,
+        ],
+        dryRunLinesEn: [
+          `[MCP Tool: sanad.ad.offboard_user]`,
+          `- Disable-ADAccount -Identity "${sam}"`,
+          `- Move-ADObject "${sam}" -> OU=Quarantine`,
+        ],
+      });
+      approvalId = approval.id;
+      statusLabel = "approval_required";
+      toolOutput = {
+        status: "approval_required",
+        message: "Governed MCP mutation never executes directly. Signed 3-Lock Approval Envelope created.",
+        approvalId: approval.id,
+        actionCode: approval.actionCode,
+        riskTier: approval.riskTier,
+        canonicalHash: approval.canonicalHash,
+      };
+    } else if (toolName === "sanad.soc.run_playbook") {
+      const pbId = String(args.playbookId ?? "PB-RANSOM-01").trim();
+      const target = String(args.targetAsset ?? "10.10.20.15").trim();
+      const plan = buildPlaybookExecutionPlan(pbId, target);
+      if (!plan) {
+        res.status(400).json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Invalid playbookId or targetAsset." },
+        });
+        return;
+      }
+      const approval = createApprovalRecord({
+        tenantSlug: slug,
+        actionCode: plan.playbook.actionCode,
+        targetId: plan.target,
+        titleAr: `[MCP] ${plan.playbook.nameAr} — ${plan.target}`,
+        titleEn: `[MCP] ${plan.playbook.nameEn} — ${plan.target}`,
+        requestedBy: `${req.auth!.name} via MCP`,
+        riskTier: plan.playbook.riskTier,
+        dryRunLinesAr: plan.dryRunLinesAr,
+        dryRunLinesEn: plan.dryRunLinesEn,
+      });
+      approvalId = approval.id;
+      statusLabel = "approval_required";
+      toolOutput = {
+        status: "approval_required",
+        playbookId: plan.playbook.id,
+        approvalId: approval.id,
+        riskTier: approval.riskTier,
+        canonicalHash: approval.canonicalHash,
+      };
+    } else if (toolName === "sanad.ps.queue_script") {
+      const name = sanitizePlainText(String(args.name ?? "MCP Governed Script")).slice(0, 120);
+      const targetScope = sanitizePlainText(
+        String(args.targetScope ?? "OU=Workstations,OU=Corp,DC=nile,DC=local")
+      ).slice(0, 160);
+      const scriptBody = String(args.scriptBody ?? "");
+      const analysis = analyzePowerShellScript(scriptBody);
+      const sha256Hash = crypto
+        .createHash("sha256")
+        .update(analysis.normalizedScript, "utf8")
+        .digest("hex");
+      if (!analysis.allowed || analysis.riskTier === "Blocked") {
+        statusLabel = "blocked_by_guard";
+        recordMcpInvocation({
+          tenantSlug: slug,
+          actor: req.auth!.name,
+          toolName,
+          accessMode: toolDef.accessMode,
+          status: statusLabel,
+          approvalId: null,
+          durationMs: Date.now() - started,
+        });
+        res.status(200).json({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            isError: true,
+            status: "blocked_by_guard",
+            message: "Blocked by Sanad Static PowerShell Guard.",
+            sha256Hash,
+            findings: analysis.findings,
+          },
+        });
+        return;
+      }
+      const approval = createApprovalRecord({
+        tenantSlug: slug,
+        actionCode: "PS.Script.Execute",
+        targetId: targetScope,
+        titleAr: `[MCP] تنفيذ سكربت PowerShell: ${name}`,
+        titleEn: `[MCP] Execute Signed PowerShell Script: ${name}`,
+        requestedBy: `${req.auth!.name} via MCP`,
+        riskTier: analysis.riskTier,
+        dryRunLinesAr: [`  Target: ${targetScope}`, `  SHA-256: ${sha256Hash}`],
+        dryRunLinesEn: [`  Target: ${targetScope}`, `  SHA-256: ${sha256Hash}`],
+      });
+      insertPowerShellScript({
+        id: `PS-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+        tenantSlug: slug,
+        name,
+        description: "Queued via MCP JSON-RPC 2.0",
+        targetScope,
+        scriptBody: analysis.normalizedScript,
+        sha256Hash,
+        riskTier: analysis.riskTier,
+        findings: analysis.findings,
+        approvalId: approval.id,
+        status: "pending_approval",
+        createdBy: `${req.auth!.name} via MCP`,
+        createdAtUtc: new Date().toISOString(),
+      });
+      approvalId = approval.id;
+      statusLabel = "approval_required";
+      toolOutput = {
+        status: "approval_required",
+        approvalId: approval.id,
+        sha256Hash,
+        riskTier: analysis.riskTier,
+      };
+    }
+
+    const durationMs = Math.max(1, Date.now() - started);
+    recordMcpInvocation({
+      tenantSlug: slug,
+      actor: req.auth!.name,
+      toolName,
+      accessMode: toolDef.accessMode,
+      status: statusLabel,
+      approvalId,
+      durationMs,
+    });
+
+    appendAuditEntry({
+      tenantSlug: slug,
+      actor: req.auth!.name,
+      category: toolDef.accessMode === "approval_gated" ? "approval" : "assessment",
+      severity: "info",
+      titleAr: `استدعاء أداة MCP (${toolName}) — ${statusLabel}`,
+      titleEn: `MCP tool invoked (${toolName}) — ${statusLabel}`,
+      detailAr: approvalId
+        ? `أداة محكومة أنشأت ظرف موافقة ${approvalId} دون تنفيذ مباشر.`
+        : `قراءة آمنة مكتملة خلال ${durationMs}ms.`,
+      detailEn: approvalId
+        ? `Governed tool drafted signed approval ${approvalId} (zero direct execution).`
+        : `Read-only tool completed in ${durationMs}ms.`,
+    });
+
+    res.json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        content: [{ type: "json", json: toolOutput }],
+        isError: false,
+      },
+    });
+  });
+
+  // ================= PHASE 2: SITESENSOR PROVISIONING, HEARTBEAT & JOB QUEUE =================
+  app.get("/api/v1/tenants/:slug/sensors", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const tenant = getTenantBySlug(slug);
+    if (!tenant) {
+      res.status(404).json({ error: "Tenant workspace not found." });
+      return;
+    }
+    const dbSensors = listAgentSensorsForTenant(slug);
+    const merged = tenant.sensors.map((s) => {
+      const dbRow = dbSensors.find((d) => d.agentId === s.id);
+      return {
+        ...s,
+        lastSeq: dbRow?.lastSeq ?? s.lastSeq,
+        lastHeartbeatUtc: dbRow?.lastHeartbeatUtc ?? s.lastHeartbeatUtc,
+        revoked: dbRow?.revoked ?? false,
+        online: dbRow ? !dbRow.revoked && s.online : s.online,
+      };
+    });
+    res.json({
+      sensors: merged,
+      jobs: listSensorJobs(slug),
+    });
+  });
+
+  app.post("/api/v1/tenants/:slug/sensors/enroll", requireAuth, requireAdminRole, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const siteNameAr = sanitizePlainText(String(req.body?.siteNameAr ?? "")).slice(0, 80);
+    const hostName = sanitizePlainText(String(req.body?.hostName ?? "")).slice(0, 80);
+    const mode = req.body?.mode === "DelegatedOperator" ? "DelegatedOperator" : "ReadOnlyAssessor";
+
+    if (!siteNameAr || !hostName || containsUnsafePayload(siteNameAr) || containsUnsafePayload(hostName)) {
+      res.status(400).json({ error: "يرجى إدخال اسم الفرع واسم السيرفر بشكل صحيح." });
+      return;
+    }
+
+    const enrolled = enrollTenantSensor({
+      tenantSlug: slug,
+      siteNameAr,
+      siteNameEn: siteNameAr,
+      hostName,
+      mode,
+    });
+
+    appendAuditEntry({
+      tenantSlug: slug,
+      actor: req.auth!.name,
+      category: "sensor",
+      severity: "secure",
+      titleAr: `توليد شهادة وتوكن لمرة واحدة لسينسور جديد (${enrolled.agentId})`,
+      titleEn: `Enrolled new SiteSensor (${enrolled.agentId}) with one-time hashed token`,
+      detailAr: `السيرفر: ${hostName} • الوضع: ${mode} • التوكن محفوظ كبصمة SHA-256 فقط.`,
+      detailEn: `Host: ${hostName} · Mode: ${mode} · Token stored as SHA-256 hash only.`,
+    });
+
+    res.status(201).json(enrolled);
+  });
+
+  app.post("/api/v1/tenants/:slug/sensors/:id/revoke", requireAuth, requireAdminRole, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const agentId = String(req.params.id ?? "").trim();
+    const ok = revokeTenantSensor(slug, agentId);
+    if (!ok) {
+      res.status(404).json({ error: "Sensor not found." });
+      return;
+    }
+    appendAuditEntry({
+      tenantSlug: slug,
+      actor: req.auth!.name,
+      category: "sensor",
+      severity: "warning",
+      titleAr: `سحب وإلغاء شهادة السينسور (${agentId})`,
+      titleEn: `Revoked SiteSensor credentials (${agentId})`,
+      detailAr: "لن يُسمح للسينسور بسحب أي مهام أو إرسال نبضات بعد الآن.",
+      detailEn: "Sensor token revoked immediately; future heartbeats and job pulls rejected.",
+    });
+    res.json({ revoked: true, agentId });
+  });
+
+  app.post("/api/v1/tenants/:slug/sensors/:id/ping", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const agentId = String(req.params.id ?? "").trim();
+    const bumped = bumpSensorHeartbeatInTenant(slug, agentId);
+    if (!bumped) {
+      res.status(404).json({ error: "Active sensor not found or already revoked." });
+      return;
+    }
+
+    let completedJob = null;
+    if (req.body?.executeNextQueuedJob) {
+      const queued = listSensorJobs(slug).find((j) => j.status === "queued");
+      if (queued) {
+        completedJob = completeSensorJob({
+          tenantSlug: slug,
+          jobId: queued.id,
+          sensorId: agentId,
+          success: true,
+          transcript: `[${new Date().toISOString()}] Sensor ${agentId} verified Ed25519 + SHA-256 (${queued.payloadSha256.slice(0, 16)}...) -> Executed ${queued.actionCode} on ${queued.targetScope} [ExitCode=0, ConstrainedLanguage=True]`,
+        });
+        appendAuditEntry({
+          tenantSlug: slug,
+          actor: agentId,
+          category: "sensor",
+          severity: "secure",
+          titleAr: `اكتمال تنفيذ مهمة السينسور (${queued.id} — ${queued.actionCode})`,
+          titleEn: `SiteSensor completed job (${queued.id} — ${queued.actionCode})`,
+          detailAr: `تم التحقق من البصمة وتوثيق التقرير التنفيذي (Transcript) بنجاح.`,
+          detailEn: `Verified digest and recorded execution transcript from ${agentId}.`,
+        });
+      }
+    }
+
+    res.json({ ...bumped, completedJob });
+  });
+
+  // External SiteSensor Agent Authenticated Endpoints (x-sanad-agent-token)
   app.post("/api/v1/agent/heartbeat", (req, res) => {
     const agentToken = req.headers["x-sanad-agent-token"];
     const { agentId, sequenceNumber } = req.body ?? {};
@@ -1045,6 +1656,164 @@ async function startServer(): Promise<void> {
     }
     const result = validateAgentHeartbeat(agentId, agentToken, sequenceNumber);
     res.status(result.accepted ? 200 : 403).json(result);
+  });
+
+  app.get("/api/v1/agent/jobs", (req, res) => {
+    const agentToken = req.headers["x-sanad-agent-token"];
+    const agentId = req.headers["x-sanad-agent-id"];
+    if (typeof agentToken !== "string" || typeof agentId !== "string") {
+      res.status(401).json({ error: "Missing sensor authentication headers." });
+      return;
+    }
+    const auth = verifyAgentCredentials(agentId, agentToken);
+    if (!auth.valid || !auth.tenantSlug) {
+      res.status(403).json({ error: "Invalid or revoked sensor token." });
+      return;
+    }
+    const queued = listSensorJobs(auth.tenantSlug).filter((j) => j.status === "queued");
+    res.json({ jobs: queued });
+  });
+
+  app.post("/api/v1/agent/jobs/:jobId/complete", (req, res) => {
+    const agentToken = req.headers["x-sanad-agent-token"];
+    const agentId = req.headers["x-sanad-agent-id"];
+    if (typeof agentToken !== "string" || typeof agentId !== "string") {
+      res.status(401).json({ error: "Missing sensor authentication headers." });
+      return;
+    }
+    const auth = verifyAgentCredentials(agentId, agentToken);
+    if (!auth.valid || !auth.tenantSlug) {
+      res.status(403).json({ error: "Invalid or revoked sensor token." });
+      return;
+    }
+    const jobId = String(req.params.jobId ?? "").trim();
+    const transcript = sanitizePlainText(String(req.body?.transcript ?? "Completed")).slice(0, 1000);
+    const success = req.body?.success !== false;
+    const job = completeSensorJob({
+      tenantSlug: auth.tenantSlug,
+      jobId,
+      sensorId: agentId,
+      transcript,
+      success,
+    });
+    if (!job) {
+      res.status(404).json({ error: "Job not found." });
+      return;
+    }
+    res.json({ job });
+  });
+
+  // ================= PHASE 2: COMPLIANCE EVIDENCE PACK EXPORT (FRA/CBE/CIS) =================
+  app.get("/api/v1/tenants/:slug/compliance/export", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const tenant = getTenantBySlug(slug);
+    if (!tenant) {
+      res.status(404).json({ error: "Tenant workspace not found." });
+      return;
+    }
+    const measurement = calculateResilienceMeasurement(tenant);
+    const ledger = getTenantAuditLedger(slug);
+    const approvals = listTenantApprovals(slug);
+    const format = String(req.query.format ?? "json").toLowerCase();
+
+    if (format === "csv") {
+      const header = ["FRA_Control", "CIS_Control", "Domain_Title", "Evidence_Source", "Status", "Audit_Chain_Verified"];
+      const rows = measurement.controls.map((c) =>
+        [
+          c.code,
+          c.cisCode,
+          c.titleEn,
+          c.evidenceSource,
+          c.passed ? "PASSED" : "OPEN_GAP",
+          ledger.verified ? "SHA256_VERIFIED" : "CHECK_REQUIRED",
+        ]
+          .map(neutralizeCsvCell)
+          .join(",")
+      );
+      const csv = [header.join(","), ...rows].join("\n");
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="sanad-compliance-${slug}.csv"`);
+      res.send(csv);
+      return;
+    }
+
+    res.json({
+      exportedAtUtc: new Date().toISOString(),
+      tenant: { slug: tenant.slug, nameAr: tenant.nameAr, nameEn: tenant.nameEn, badge: tenant.regulatoryBadge },
+      resilienceScore: measurement.overallScore,
+      fraReadinessPercent: measurement.fraReadinessPercent,
+      cisReadinessPercent: measurement.cisReadinessPercent,
+      controls: measurement.controls,
+      auditProof: {
+        chainVerified: ledger.verified,
+        totalEntries: ledger.entries.length,
+        latestHash: ledger.entries[0]?.entryHash ?? null,
+      },
+      executedApprovalsCount: approvals.filter((a) => a.status === "executed").length,
+    });
+  });
+
+  // ================= PHASE 2: SSRF-SAFE OUTBOUND NOTIFICATION WEBHOOKS =================
+  app.get("/api/v1/tenants/:slug/webhooks", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    res.json({ webhooks: listTenantWebhooks(slug) });
+  });
+
+  app.post("/api/v1/tenants/:slug/webhooks", requireAuth, requireAdminRole, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const channelType = req.body?.channelType;
+    const allowedChannels = new Set(["telegram", "teams", "slack", "webhook"]);
+    if (!allowedChannels.has(channelType)) {
+      res.status(400).json({ error: "نوع القناة غير مدعوم (Telegram / Teams / Slack / Webhook)." });
+      return;
+    }
+    const label = sanitizePlainText(String(req.body?.label ?? "")).slice(0, 80);
+    const rawUrl = String(req.body?.url ?? "").trim();
+    if (!label || containsUnsafePayload(label)) {
+      res.status(400).json({ error: "يرجى إدخال اسم صحيح لقناة الإشعارات." });
+      return;
+    }
+    if (!isSafePublicHttpsUrl(rawUrl)) {
+      res.status(400).json({
+        error: "الرابط مرفوض أمنياً: يُسمح فقط بروابط HTTPS عامة صالحة (تُمنع عناوين localhost والشبكة الداخلية و Metadata).",
+      });
+      return;
+    }
+
+    const events = Array.isArray(req.body?.events)
+      ? req.body.events.filter((e: unknown): e is string => typeof e === "string").slice(0, 6)
+      : ["critical_incident", "approval_required"];
+
+    const webhook = insertTenantWebhook({
+      tenantSlug: slug,
+      channelType,
+      label,
+      rawUrl,
+      events,
+    });
+
+    appendAuditEntry({
+      tenantSlug: slug,
+      actor: req.auth!.name,
+      category: "assessment",
+      severity: "secure",
+      titleAr: `إضافة قناة إشعارات مؤمّنة (${channelType}: ${label})`,
+      titleEn: `Configured SSRF-safe notification webhook (${channelType}: ${label})`,
+      detailAr: `الرابط المقنّع: ${webhook.maskedUrl} • الأحداث: ${events.join(", ")}`,
+      detailEn: `Masked endpoint: ${webhook.maskedUrl} · Events: ${events.join(", ")}`,
+    });
+
+    res.status(201).json({ webhook });
+  });
+
+  app.delete("/api/v1/tenants/:slug/webhooks/:id", requireAuth, requireAdminRole, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    const id = String(req.params.id ?? "").trim();
+    if (!deleteTenantWebhook(slug, id)) {
+      res.status(404).json({ error: "Webhook channel not found." });
+      return;
+    }
+    res.json({ deleted: true, id });
   });
 
   // Compatibility endpoints for original Sanad UI (hardened with auth, input validation & zero leaks)

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sanad.RuleTests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <ProjectReference Include="..\..\src\BuildingBlocks\Sanad.BuildingBlocks.SharedKernel\Sanad.BuildingBlocks.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\Contracts.Agent\Sanad.Contracts.Agent\Sanad.Contracts.Agent.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Directory\Sanad.Modules.Directory.Contracts\Sanad.Modules.Directory.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Firewall\Sanad.Modules.Firewall.Contracts\Sanad.Modules.Firewall.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\NetworkRadar\Sanad.Modules.NetworkRadar.Contracts\Sanad.Modules.NetworkRadar.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Vault\Sanad.Modules.Vault.Contracts\Sanad.Modules.Vault.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Assessment\Sanad.Modules.Assessment.Contracts\Sanad.Modules.Assessment.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Assessment\Sanad.Modules.Assessment\Sanad.Modules.Assessment.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Copilot\Sanad.Modules.Copilot\Sanad.Modules.Copilot.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Directory\Sanad.Modules.Directory\Sanad.Modules.Directory.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Firewall\Sanad.Modules.Firewall\Sanad.Modules.Firewall.csproj" />
+  </ItemGroup>
+</Project>
