@@ -105,6 +105,62 @@ export const api = {
       body: JSON.stringify({ code }),
     }),
 
+  listWebAuthnCredentials: () =>
+    apiFetch<{
+      credentials: {
+        id: string;
+        credentialId: string;
+        label: string;
+        signCount: number;
+        createdAtUtc: string;
+      }[];
+    }>("/api/v1/auth/webauthn/credentials"),
+
+  deleteWebAuthnCredential: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/v1/auth/webauthn/credentials/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  getWebAuthnRegisterOptions: () =>
+    apiFetch<{
+      challenge: string;
+      expiresAtMs: number;
+      rp: { name: string; id: string };
+      user: { id: string; name: string; displayName: string };
+      pubKeyCredParams: { type: "public-key"; alg: number }[];
+      authenticatorSelection: { residentKey: "preferred"; userVerification: "required" };
+      timeout: number;
+      attestation: "none";
+      excludeCredentials: { id: string; type: "public-key" }[];
+    }>("/api/v1/auth/webauthn/register/options", { method: "POST" }),
+
+  verifyWebAuthnRegister: (body: {
+    credentialId: string;
+    clientDataJSON: string;
+    publicKeySpki?: string | null;
+    label?: string;
+  }) =>
+    apiFetch<{
+      credential: { id: string; credentialId: string; label: string; createdAtUtc: string };
+      user: AuthUser;
+    }>("/api/v1/auth/webauthn/register/verify", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  getWebAuthnAssertionOptions: (approvalId?: string) =>
+    apiFetch<{
+      challenge: string;
+      expiresAtMs: number;
+      rpId: string;
+      timeout: number;
+      userVerification: "required";
+      allowCredentials: { id: string; type: "public-key" }[];
+    }>("/api/v1/auth/webauthn/assertion/options", {
+      method: "POST",
+      body: JSON.stringify({ approvalId }),
+    }),
+
   getMspFleet: () => apiFetch<{ clients: MspClientSummary[] }>("/api/v1/msp/fleet"),
 
   getTenantWorkspace: (slug: string) =>
@@ -154,9 +210,20 @@ export const api = {
   signApproval: (
     slug: string,
     approvalId: string,
-    body: { challengeId: string; isSecondApprover?: boolean; secondApproverName?: string }
+    body: {
+      challengeId: string;
+      totpCode?: string;
+      currentPassword?: string;
+      webauthnAssertion?: {
+        credentialId: string;
+        clientDataJSON: string;
+        authenticatorData?: string;
+        signature?: string;
+      };
+      targetSensorId?: string;
+    }
   ) =>
-    apiFetch<{ approval: ActionApprovalItem; executed: boolean }>(
+    apiFetch<{ approval: ActionApprovalItem; queuedForSensor?: boolean; executed: boolean; job?: unknown }>(
       `/api/v1/tenants/${encodeURIComponent(slug)}/approvals/${encodeURIComponent(approvalId)}/sign`,
       {
         method: "POST",
@@ -489,9 +556,15 @@ export const api = {
       jobs: {
         id: string;
         approvalId: string;
+        targetSensorId?: string | null;
         actionCode: string;
         targetScope: string;
         payloadSha256: string;
+        nonce?: string;
+        issuedAtUtc?: string;
+        expiresAtUtc?: string;
+        requiredApprovalLevel?: "SingleApprover" | "TwoPersonFourEyes";
+        ed25519Signature?: string;
         status: "queued" | "dispatched" | "completed" | "failed";
         transcript: string | null;
         executedBySensor: string | null;
@@ -499,6 +572,25 @@ export const api = {
         completedAtUtc: string | null;
       }[];
     }>(`/api/v1/tenants/${encodeURIComponent(slug)}/sensors`),
+
+  getLiveTelemetry: (slug: string) =>
+    apiFetch<{
+      telemetry: {
+        sensorId: string;
+        tenantSlug: string;
+        hostName: string;
+        osVersion: string;
+        agentMode: "ReadOnlyAssessor" | "DelegatedOperator";
+        ipAddresses: string[];
+        arpNeighbors: { ip: string; mac: string; interfaceName?: string }[];
+        services: { name: string; displayName: string; status: string }[];
+        firewallRules: { name: string; direction: string; action: string; enabled: boolean }[];
+        localUsers: { name: string; enabled: boolean }[];
+        collectedAtUtc: string;
+        receivedAtUtc: string;
+      }[];
+      platformEd25519PublicKeyPem: string;
+    }>(`/api/v1/tenants/${encodeURIComponent(slug)}/live-telemetry`),
 
   enrollSensor: (
     slug: string,

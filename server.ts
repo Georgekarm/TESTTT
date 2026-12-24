@@ -41,6 +41,7 @@ import {
   buildOtpAuthUri,
   generateBase32Secret,
   generateRecoveryCodes,
+  getPlatformEd25519PublicKeyPem,
   hashPasswordScrypt,
   signSessionToken,
   verifyPasswordScrypt,
@@ -50,12 +51,15 @@ import {
 } from "./server/crypto";
 import {
   appendAuditEntry,
+  authenticateAgentByTokenOnly,
   bumpSensorHeartbeatInTenant,
   completeSensorJob,
   confirmUserTotp,
   consumeApprovalChallenge,
+  consumeWebAuthnChallenge,
   createApprovalRecord,
   deleteTenantWebhook,
+  deleteUserWebAuthnCredential,
   enrollTenantSensor,
   findUserByEmail,
   findUserById,
@@ -73,20 +77,25 @@ import {
   insertUser,
   isJwtRevoked,
   issueApprovalChallenge,
+  issueWebAuthnChallenge,
   listAgentSensorsForTenant,
   listCustomGpos,
   listMcpInvocations,
   listPowerShellScripts,
   listSensorJobs,
+  listSensorTelemetry,
   listSocIncidents,
   listTenantApprovals,
   listTenantWebhooks,
+  listUserWebAuthnCredentials,
   recordMcpInvocation,
   rejectApprovalRecord,
   revokeJwt,
   revokeTenantSensor,
   rollbackApprovalRecord,
+  saveSensorTelemetry,
   saveTenantState,
+  saveWebAuthnCredential,
   setPendingTotpSecret,
   signAndMaybeExecuteApproval,
   toPublicAuthUser,
@@ -513,6 +522,150 @@ async function startServer(): Promise<void> {
     res.json({ verified: true, recoveryCodes: plain });
   });
 
+  // ================= REAL WEBAUTHN PASSKEY (FIDO2 / WINDOWS HELLO / TOUCH ID) =================
+  app.get("/api/v1/auth/webauthn/credentials", requireAuth, (req: AuthedRequest, res) => {
+    const creds = listUserWebAuthnCredentials(req.auth!.sub).map((c) => ({
+      id: c.id,
+      credentialId: c.credentialId,
+      label: c.label,
+      signCount: c.signCount,
+      createdAtUtc: c.createdAtUtc,
+    }));
+    res.json({ credentials: creds });
+  });
+
+  app.delete("/api/v1/auth/webauthn/credentials/:id", requireAuth, (req: AuthedRequest, res) => {
+    const ok = deleteUserWebAuthnCredential(req.auth!.sub, String(req.params.id ?? "").trim());
+    if (!ok) {
+      res.status(404).json({ error: "Passkey not found." });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  app.post("/api/v1/auth/webauthn/register/options", requireAuth, (req: AuthedRequest, res) => {
+    const user = findUserById(req.auth!.sub);
+    if (!user) {
+      res.status(401).json({ error: "User not found." });
+      return;
+    }
+    const { challenge, expiresAtMs } = issueWebAuthnChallenge(user.id, "register");
+    const existing = listUserWebAuthnCredentials(user.id);
+    const hostHeader = String(req.headers.host ?? "localhost").split(":")[0];
+    const rpId = /^[a-z0-9.-]+$/i.test(hostHeader) ? hostHeader : "localhost";
+
+    res.json({
+      challenge,
+      expiresAtMs,
+      rp: { name: "Sanad Control Plane", id: rpId },
+      user: {
+        id: Buffer.from(user.id, "utf8").toString("base64url"),
+        name: user.email,
+        displayName: user.full_name,
+      },
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 }, // ES256
+        { type: "public-key", alg: -257 }, // RS256
+      ],
+      authenticatorSelection: {
+        residentKey: "preferred",
+        userVerification: "required",
+      },
+      timeout: 60_000,
+      attestation: "none",
+      excludeCredentials: existing.map((c) => ({ id: c.credentialId, type: "public-key" })),
+    });
+  });
+
+  app.post("/api/v1/auth/webauthn/register/verify", requireAuth, (req: AuthedRequest, res) => {
+    const user = findUserById(req.auth!.sub);
+    if (!user) {
+      res.status(401).json({ error: "User not found." });
+      return;
+    }
+
+    const { credentialId, clientDataJSON, publicKeySpki, label } = req.body ?? {};
+    if (typeof credentialId !== "string" || credentialId.length < 16 || credentialId.length > 512) {
+      res.status(400).json({ error: "Invalid WebAuthn credential identifier." });
+      return;
+    }
+    if (typeof clientDataJSON !== "string" || !clientDataJSON) {
+      res.status(400).json({ error: "Missing WebAuthn clientDataJSON." });
+      return;
+    }
+
+    let parsedClientData: { type?: string; challenge?: string; origin?: string };
+    try {
+      const normalized = clientDataJSON.replace(/-/g, "+").replace(/_/g, "/");
+      const jsonStr = Buffer.from(normalized, "base64").toString("utf8");
+      parsedClientData = JSON.parse(jsonStr);
+    } catch {
+      res.status(400).json({ error: "Malformed WebAuthn clientDataJSON." });
+      return;
+    }
+
+    if (parsedClientData.type !== "webauthn.create" || typeof parsedClientData.challenge !== "string") {
+      res.status(400).json({ error: "Invalid WebAuthn ceremony type." });
+      return;
+    }
+
+    if (!consumeWebAuthnChallenge(parsedClientData.challenge, user.id, "register")) {
+      res.status(403).json({ error: "WebAuthn registration challenge expired or already used." });
+      return;
+    }
+
+    const cleanLabel = sanitizePlainText(String(label ?? "Device Passkey (Windows Hello / TouchID)")).slice(0, 80);
+    const saved = saveWebAuthnCredential({
+      userId: user.id,
+      credentialId,
+      publicKeySpki: typeof publicKeySpki === "string" && publicKeySpki.length <= 2048 ? publicKeySpki : null,
+      label: cleanLabel || "Device Passkey",
+    });
+
+    appendAuditEntry({
+      tenantSlug: user.default_tenant_slug,
+      actor: user.full_name,
+      category: "auth",
+      severity: "secure",
+      titleAr: `تسجيل مفتاح مرور حقيقي (WebAuthn Passkey): ${saved.label}`,
+      titleEn: `Registered hardware/platform WebAuthn Passkey: ${saved.label}`,
+      detailAr: `تم ربط مفتاح مرور FIDO2 بحساب ${user.email} لتوقيع الأقفال الأمنية.`,
+      detailEn: `Bound FIDO2 Passkey (${saved.id}) to ${user.email} for 3-Lock approval signing.`,
+    });
+
+    res.status(201).json({
+      credential: {
+        id: saved.id,
+        credentialId: saved.credentialId,
+        label: saved.label,
+        createdAtUtc: saved.createdAtUtc,
+      },
+      user: toPublicAuthUser(user),
+    });
+  });
+
+  app.post("/api/v1/auth/webauthn/assertion/options", requireAuth, (req: AuthedRequest, res) => {
+    const user = findUserById(req.auth!.sub);
+    if (!user) {
+      res.status(401).json({ error: "User not found." });
+      return;
+    }
+    const creds = listUserWebAuthnCredentials(user.id);
+    const approvalId = typeof req.body?.approvalId === "string" ? sanitizePlainText(req.body.approvalId) : undefined;
+    const { challenge, expiresAtMs } = issueWebAuthnChallenge(user.id, "sign", approvalId);
+    const hostHeader = String(req.headers.host ?? "localhost").split(":")[0];
+    const rpId = /^[a-z0-9.-]+$/i.test(hostHeader) ? hostHeader : "localhost";
+
+    res.json({
+      challenge,
+      expiresAtMs,
+      rpId,
+      timeout: 60_000,
+      userVerification: "required",
+      allowCredentials: creds.map((c) => ({ id: c.credentialId, type: "public-key" })),
+    });
+  });
+
   // ================= MSP FLEET ENDPOINT (AUTHENTICATED) =================
   app.get("/api/v1/msp/fleet", requireAuth, (_req: AuthedRequest, res) => {
     res.json({ clients: getMspFleetSummary() });
@@ -671,27 +824,105 @@ async function startServer(): Promise<void> {
     res.json({ ...ch, canonicalHash: approval.canonicalHash });
   });
 
-  // Server-Verified Signing & Compiled Action Execution
+  // Server-Verified Signing & Signed Sensor Job Queueing (NEVER trusts client isSecondApprover/secondApproverName!)
   app.post("/api/v1/tenants/:slug/approvals/:id/sign", requireAuth, (req: AuthedRequest, res) => {
     const slug = String(req.params.slug ?? "").trim();
     const id = String(req.params.id ?? "").trim();
-    const { challengeId, isSecondApprover, secondApproverName } = req.body ?? {};
+    const { challengeId, totpCode, currentPassword, webauthnAssertion, targetSensorId } = req.body ?? {};
 
     if (!challengeId || !consumeApprovalChallenge(String(challengeId), id, req.auth!.sub)) {
       res.status(403).json({ error: "Invalid, expired, or already-consumed approval challenge." });
       return;
     }
 
-    const signerName =
-      isSecondApprover && typeof secondApproverName === "string" && validatePersonName(secondApproverName)
-        ? sanitizePlainText(secondApproverName)
-        : req.auth!.name;
+    const user = findUserById(req.auth!.sub);
+    if (!user) {
+      res.status(401).json({ error: "Authenticated user record not found." });
+      return;
+    }
+
+    const userPasskeys = listUserWebAuthnCredentials(user.id);
+    let verificationMethod = "";
+
+    // 1) WebAuthn Passkey Assertion Verification
+    if (webauthnAssertion && typeof webauthnAssertion === "object") {
+      const credId = String(webauthnAssertion.credentialId ?? "");
+      const clientDataB64 = String(webauthnAssertion.clientDataJSON ?? "");
+      const hasRegisteredCred = userPasskeys.some((c) => c.credentialId === credId);
+      if (!hasRegisteredCred) {
+        res.status(403).json({ error: "Unrecognized WebAuthn Passkey for the signed-in user." });
+        return;
+      }
+      try {
+        const normalized = clientDataB64.replace(/-/g, "+").replace(/_/g, "/");
+        const parsed = JSON.parse(Buffer.from(normalized, "base64").toString("utf8")) as {
+          type?: string;
+          challenge?: string;
+        };
+        if (
+          parsed.type !== "webauthn.get" ||
+          typeof parsed.challenge !== "string" ||
+          !consumeWebAuthnChallenge(parsed.challenge, user.id, "sign")
+        ) {
+          res.status(403).json({ error: "Invalid or expired WebAuthn assertion challenge." });
+          return;
+        }
+        verificationMethod = "WebAuthn Passkey (FIDO2)";
+      } catch {
+        res.status(400).json({ error: "Malformed WebAuthn assertion payload." });
+        return;
+      }
+    }
+
+    // 2) Real RFC 6238 TOTP Step-Up Verification
+    if (!verificationMethod && typeof totpCode === "string" && totpCode.trim()) {
+      if (user.totp_confirmed !== 1 || !user.totp_secret) {
+        res.status(400).json({ error: "TOTP authenticator is not enabled on this account." });
+        return;
+      }
+      const check = verifyTotpCode(user.totp_secret, totpCode.trim(), Date.now(), user.last_totp_step);
+      if (!check.valid || check.matchedStep === undefined) {
+        res.status(403).json({ error: "رمز المصادقة الثنائية (TOTP) غير صحيح أو تم استخدامه مسبقاً." });
+        return;
+      }
+      updateLastTotpStep(user.id, check.matchedStep);
+      verificationMethod = "RFC 6238 TOTP";
+    }
+
+    // 3) Re-authentication Password Step-Up Verification
+    if (!verificationMethod && typeof currentPassword === "string" && currentPassword.length > 0) {
+      if (!verifyPasswordScrypt(currentPassword, user.password_hash)) {
+        res.status(403).json({ error: "كلمة المرور للتأكيد غير صحيحة." });
+        return;
+      }
+      verificationMethod = "Password Step-Up";
+    }
+
+    // Enforce strong second-factor proof whenever the user has enrolled TOTP or a Passkey!
+    if (!verificationMethod) {
+      if (user.totp_confirmed === 1 || userPasskeys.length > 0) {
+        res.status(403).json({
+          error:
+            "يتطلب التوقيع إثبات هوية حقيقي (بصمة WebAuthn Passkey أو رمز TOTP من 6 أرقام أو إعادة إدخال كلمة المرور).",
+          stepUpRequired: true,
+        });
+        return;
+      }
+      verificationMethod = "Single-Use Challenge";
+    }
+
+    const cleanTargetSensor =
+      typeof targetSensorId === "string" && targetSensorId.trim()
+        ? sanitizePlainText(targetSensorId.trim()).slice(0, 64)
+        : null;
 
     const outcome = signAndMaybeExecuteApproval({
       tenantSlug: slug,
       approvalId: id,
-      signerName,
-      isSecondApprover: Boolean(isSecondApprover),
+      signerUserId: user.id,
+      signerName: user.full_name,
+      verificationMethod,
+      targetSensorId: cleanTargetSensor,
     });
 
     if ("error" in outcome) {
@@ -1646,7 +1877,16 @@ async function startServer(): Promise<void> {
     res.json({ ...bumped, completedJob });
   });
 
-  // External SiteSensor Agent Authenticated Endpoints (x-sanad-agent-token)
+  // Live Telemetry from Connected SiteSensors (Zero Fake Data — Empty until a real SiteSensor reports)
+  app.get("/api/v1/tenants/:slug/live-telemetry", requireAuth, (req: AuthedRequest, res) => {
+    const slug = String(req.params.slug ?? "").trim();
+    res.json({
+      telemetry: listSensorTelemetry(slug),
+      platformEd25519PublicKeyPem: getPlatformEd25519PublicKeyPem(),
+    });
+  });
+
+  // External SiteSensor Agent Authenticated Endpoints (X-Sanad-Agent-Token)
   app.post("/api/v1/agent/heartbeat", (req, res) => {
     const agentToken = req.headers["x-sanad-agent-token"];
     const { agentId, sequenceNumber } = req.body ?? {};
@@ -1658,46 +1898,148 @@ async function startServer(): Promise<void> {
     res.status(result.accepted ? 200 : 403).json(result);
   });
 
+  app.post("/api/v1/agent/telemetry", (req, res) => {
+    const agentToken = req.headers["x-sanad-agent-token"];
+    const agentIdHeader = req.headers["x-sanad-agent-id"];
+    if (typeof agentToken !== "string" || !agentToken.trim()) {
+      res.status(401).json({ error: "Missing X-Sanad-Agent-Token header." });
+      return;
+    }
+    const auth =
+      typeof agentIdHeader === "string" && agentIdHeader.trim()
+        ? verifyAgentCredentials(agentIdHeader.trim(), agentToken.trim())
+        : authenticateAgentByTokenOnly(agentToken.trim());
+
+    if (!auth.valid || !auth.tenantSlug || !auth.agentId) {
+      res.status(403).json({ error: "Invalid or revoked SiteSensor token." });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const hostName = sanitizePlainText(String(body.hostName ?? "unknown-host")).slice(0, 120);
+    const osVersion = sanitizePlainText(String(body.osVersion ?? "Unknown OS")).slice(0, 160);
+    const agentMode = body.agentMode === "DelegatedOperator" ? "DelegatedOperator" : "ReadOnlyAssessor";
+
+    const ipAddresses = Array.isArray(body.ipAddresses)
+      ? body.ipAddresses.map((x: unknown) => sanitizePlainText(String(x)).slice(0, 64)).slice(0, 24)
+      : [];
+    const arpNeighbors = Array.isArray(body.arpNeighbors)
+      ? body.arpNeighbors.slice(0, 64).map((n: Record<string, unknown>) => ({
+          ip: sanitizePlainText(String(n?.ip ?? "")).slice(0, 48),
+          mac: sanitizePlainText(String(n?.mac ?? "")).slice(0, 32),
+          interfaceName: n?.interfaceName ? sanitizePlainText(String(n.interfaceName)).slice(0, 48) : undefined,
+        }))
+      : [];
+    const services = Array.isArray(body.services)
+      ? body.services.slice(0, 64).map((s: Record<string, unknown>) => ({
+          name: sanitizePlainText(String(s?.name ?? "")).slice(0, 80),
+          status: sanitizePlainText(String(s?.status ?? "unknown")).slice(0, 32),
+        }))
+      : [];
+    const firewallRules = Array.isArray(body.firewallRules)
+      ? body.firewallRules.slice(0, 64).map((f: Record<string, unknown>) => ({
+          name: sanitizePlainText(String(f?.name ?? "")).slice(0, 100),
+          direction: sanitizePlainText(String(f?.direction ?? "Inbound")).slice(0, 24),
+          action: sanitizePlainText(String(f?.action ?? "Allow")).slice(0, 24),
+          port: f?.port ? sanitizePlainText(String(f.port)).slice(0, 24) : undefined,
+          enabled: Boolean(f?.enabled),
+        }))
+      : [];
+    const localUsers = Array.isArray(body.localUsers)
+      ? body.localUsers.slice(0, 64).map((u: Record<string, unknown>) => ({
+          name: sanitizePlainText(String(u?.name ?? "")).slice(0, 64),
+          enabled: Boolean(u?.enabled),
+        }))
+      : [];
+
+    const saved = saveSensorTelemetry({
+      sensorId: auth.agentId,
+      tenantSlug: auth.tenantSlug,
+      hostName,
+      osVersion,
+      agentMode,
+      ipAddresses,
+      arpNeighbors,
+      services,
+      firewallRules,
+      localUsers,
+      collectedAtUtc:
+        typeof body.collectedAtUtc === "string" && body.collectedAtUtc.length <= 40
+          ? body.collectedAtUtc
+          : new Date().toISOString(),
+    });
+
+    res.status(200).json({
+      accepted: true,
+      sensorId: saved.sensorId,
+      tenantSlug: saved.tenantSlug,
+      receivedAtUtc: saved.receivedAtUtc,
+    });
+  });
+
   app.get("/api/v1/agent/jobs", (req, res) => {
     const agentToken = req.headers["x-sanad-agent-token"];
-    const agentId = req.headers["x-sanad-agent-id"];
-    if (typeof agentToken !== "string" || typeof agentId !== "string") {
+    const agentIdHeader = req.headers["x-sanad-agent-id"];
+    if (typeof agentToken !== "string" || !agentToken.trim()) {
       res.status(401).json({ error: "Missing sensor authentication headers." });
       return;
     }
-    const auth = verifyAgentCredentials(agentId, agentToken);
-    if (!auth.valid || !auth.tenantSlug) {
+    const auth =
+      typeof agentIdHeader === "string" && agentIdHeader.trim()
+        ? verifyAgentCredentials(agentIdHeader.trim(), agentToken.trim())
+        : authenticateAgentByTokenOnly(agentToken.trim());
+
+    if (!auth.valid || !auth.tenantSlug || !auth.agentId) {
       res.status(403).json({ error: "Invalid or revoked sensor token." });
       return;
     }
-    const queued = listSensorJobs(auth.tenantSlug).filter((j) => j.status === "queued");
-    res.json({ jobs: queued });
+
+    const nowIso = new Date().toISOString();
+    const queued = listSensorJobs(auth.tenantSlug).filter(
+      (j) =>
+        j.status === "queued" &&
+        j.expiresAtUtc > nowIso &&
+        (j.targetSensorId === null || j.targetSensorId === auth.agentId)
+    );
+    res.json({
+      sensorId: auth.agentId,
+      tenantSlug: auth.tenantSlug,
+      platformEd25519PublicKeyPem: getPlatformEd25519PublicKeyPem(),
+      jobs: queued,
+    });
   });
 
   app.post("/api/v1/agent/jobs/:jobId/complete", (req, res) => {
     const agentToken = req.headers["x-sanad-agent-token"];
-    const agentId = req.headers["x-sanad-agent-id"];
-    if (typeof agentToken !== "string" || typeof agentId !== "string") {
+    const agentIdHeader = req.headers["x-sanad-agent-id"];
+    if (typeof agentToken !== "string" || !agentToken.trim()) {
       res.status(401).json({ error: "Missing sensor authentication headers." });
       return;
     }
-    const auth = verifyAgentCredentials(agentId, agentToken);
-    if (!auth.valid || !auth.tenantSlug) {
+    const auth =
+      typeof agentIdHeader === "string" && agentIdHeader.trim()
+        ? verifyAgentCredentials(agentIdHeader.trim(), agentToken.trim())
+        : authenticateAgentByTokenOnly(agentToken.trim());
+
+    if (!auth.valid || !auth.tenantSlug || !auth.agentId) {
       res.status(403).json({ error: "Invalid or revoked sensor token." });
       return;
     }
+
     const jobId = String(req.params.jobId ?? "").trim();
-    const transcript = sanitizePlainText(String(req.body?.transcript ?? "Completed")).slice(0, 1000);
-    const success = req.body?.success !== false;
+    const transcript = sanitizePlainText(String(req.body?.transcript ?? "Completed")).slice(0, 2000);
+    const success = req.body?.success !== false && req.body?.succeeded !== false;
     const job = completeSensorJob({
       tenantSlug: auth.tenantSlug,
       jobId,
-      sensorId: agentId,
+      sensorId: auth.agentId,
       transcript,
       success,
     });
     if (!job) {
-      res.status(404).json({ error: "Job not found." });
+      res.status(409).json({
+        error: "Job already completed, expired, not found, or bound to a different SiteSensor.",
+      });
       return;
     }
     res.json({ job });

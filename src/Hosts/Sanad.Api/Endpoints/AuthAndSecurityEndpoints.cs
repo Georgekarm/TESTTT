@@ -18,6 +18,7 @@ public sealed record HardenedLoginRequestDto(
     string? TotpCode = null);
 
 public sealed record TotpVerifyCodeDto(string Code);
+public sealed record WebAuthnRegisterVerifyDto(string CredentialId, string ClientDataJson, string? PublicKeySpki = null, string? Label = null);
 
 public sealed record PublicPartnerRequestDto(
     string CompanyName,
@@ -250,6 +251,92 @@ public static partial class AuthAndSecurityEndpoints
             store.AppendAuditLog(user.TenantSlug, user.FullName, "تفعيل المصادقة الثنائية الحقيقية (RFC 6238 TOTP)", user.Email, "success");
 
             return Results.Ok(new { mfaEnabled = true });
+        });
+
+        auth.MapGet("/webauthn/credentials", (HttpRequest request, SanadJwtAuthority jwt, SanadControlPlaneStore store) =>
+        {
+            var principal = jwt.ValidateBearerHeader(request);
+            if (principal is null) return Results.Unauthorized();
+
+            var creds = store.ListWebAuthnCredentials(principal.UserId).Select(c => new
+            {
+                id = c.Id,
+                credentialId = c.CredentialId,
+                label = c.Label,
+                signCount = c.SignCount,
+                createdAtUtc = c.CreatedAtUtc.ToString("O")
+            }).ToList();
+            return Results.Ok(new { credentials = creds });
+        });
+
+        auth.MapDelete("/webauthn/credentials/{id}", (string id, HttpRequest request, SanadJwtAuthority jwt, SanadControlPlaneStore store) =>
+        {
+            var principal = jwt.ValidateBearerHeader(request);
+            if (principal is null) return Results.Unauthorized();
+
+            return store.DeleteWebAuthnCredential(principal.UserId, id)
+                ? Results.Ok(new { deleted = true })
+                : Results.NotFound(new { error = "Passkey not found." });
+        });
+
+        auth.MapPost("/webauthn/register/options", (HttpRequest request, SanadJwtAuthority jwt, SanadControlPlaneStore store) =>
+        {
+            var principal = jwt.ValidateBearerHeader(request);
+            if (principal is null) return Results.Unauthorized();
+
+            var user = store.FindUserById(principal.UserId);
+            if (user is null) return Results.Unauthorized();
+
+            var challenge = store.IssueWebAuthnChallenge(user.Id, "register");
+            var host = request.Host.Host;
+            return Results.Ok(new
+            {
+                challenge,
+                rp = new { name = "Sanad Control Plane", id = string.IsNullOrWhiteSpace(host) ? "localhost" : host },
+                user = new
+                {
+                    id = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(user.Id)).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+                    name = user.Email,
+                    displayName = user.FullName
+                },
+                timeout = 60000
+            });
+        });
+
+        auth.MapPost("/webauthn/register/verify", (WebAuthnRegisterVerifyDto req, HttpRequest request, SanadJwtAuthority jwt, SanadControlPlaneStore store) =>
+        {
+            var principal = jwt.ValidateBearerHeader(request);
+            if (principal is null) return Results.Unauthorized();
+
+            var user = store.FindUserById(principal.UserId);
+            if (user is null) return Results.Unauthorized();
+
+            if (string.IsNullOrWhiteSpace(req.CredentialId) || string.IsNullOrWhiteSpace(req.ClientDataJson))
+            {
+                return Results.BadRequest(new { error = "Missing WebAuthn registration payload." });
+            }
+
+            try
+            {
+                var padded = req.ClientDataJson.Replace('-', '+').Replace('_', '/');
+                padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
+                var json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var type = doc.RootElement.TryGetProperty("type", out var t) ? t.GetString() : null;
+                var ch = doc.RootElement.TryGetProperty("challenge", out var c) ? c.GetString() : null;
+                if (type != "webauthn.create" || string.IsNullOrWhiteSpace(ch) || !store.ConsumeWebAuthnChallenge(ch, user.Id, "register"))
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+            }
+            catch
+            {
+                return Results.BadRequest(new { error = "Malformed clientDataJSON." });
+            }
+
+            var saved = store.SaveWebAuthnCredential(user.Id, req.CredentialId.Trim(), req.PublicKeySpki, string.IsNullOrWhiteSpace(req.Label) ? "Device Passkey" : req.Label.Trim());
+            store.AppendAuditLog(user.TenantSlug, user.FullName, $"تسجيل مفتاح مرور WebAuthn ({saved.Label})", user.Email, "success");
+            return Results.Ok(new { credential = new { id = saved.Id, credentialId = saved.CredentialId, label = saved.Label, createdAtUtc = saved.CreatedAtUtc.ToString("O") } });
         });
 
         // Strict Server-Side Validated Public Lead/Partner Endpoints

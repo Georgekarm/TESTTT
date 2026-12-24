@@ -1,6 +1,5 @@
 "use client";
 
-
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -9,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Copy,
   Folder,
   FolderOpen,
@@ -39,6 +39,7 @@ import {
   WorkstationPicker,
 } from "@/components/ui/SanadPrimitives";
 import { AdUserItem, useSanad } from "@/lib/sanad-store";
+import { localizePersonName, localizeSite, localizeText } from "@/lib/i18n";
 
 type DirTab = "tree" | "groups" | "onboarding";
 
@@ -57,6 +58,7 @@ function ActiveDirectoryWorkspaceInner() {
   const router = useRouter();
 
   const {
+    lang,
     ous,
     adUsers,
     adGroups,
@@ -72,10 +74,11 @@ function ActiveDirectoryWorkspaceInner() {
     draftUnlinkGpoFromOu,
     draftMoveUserToOu,
   } = useSanad();
+  const isAr = lang === "ar";
+  const BranchChevron = isAr ? ChevronLeft : ChevronRight;
 
   const [tab, setTab] = useState<DirTab>("tree");
 
-  // Windows ADUC Split-Pane Tree State
   const [selectedContainerDn, setSelectedContainerDn] = useState<string>(
     "OU=Corp,DC=nile,DC=local"
   );
@@ -90,7 +93,6 @@ function ActiveDirectoryWorkspaceInner() {
   const [draggingUserGuid, setDraggingUserGuid] = useState<string | null>(null);
   const [hoverOuDn, setHoverOuDn] = useState<string | null>(null);
 
-  // Centered Modals State (Portal-mounted cleanly to document.body)
   const [creatingUserOpen, setCreatingUserOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdUserItem | null>(null);
   const [editModalTab, setEditModalTab] = useState<"general" | "security" | "devices">("general");
@@ -99,7 +101,6 @@ function ActiveDirectoryWorkspaceInner() {
   const [linkGpoModalOpen, setLinkGpoModalOpen] = useState(false);
   const [selectedGpoToLink, setSelectedGpoToLink] = useState<string>(gpos[0]?.id ?? "GPO-01");
 
-  // Sync URL shortcuts (?tab=onboarding or ?action=new-user)
   useEffect(() => {
     const t = searchParams.get("tab");
     if (t === "tree" || t === "groups" || t === "onboarding") {
@@ -111,20 +112,17 @@ function ActiveDirectoryWorkspaceInner() {
     }
   }, [searchParams]);
 
-  // New User Form State
   const [newName, setNewName] = useState("");
   const [newSam, setNewSam] = useState("");
-  const [newDept, setNewDept] = useState("الحسابات والمالية");
+  const [newDept, setNewDept] = useState("Finance & Accounting");
   const [newOu, setNewOu] = useState("OU=Finance,OU=Corp,DC=nile,DC=local");
   const [newWorkstationsCsv, setNewWorkstationsCsv] = useState("WS-FIN-MONA");
   const [newMustChangePwd, setNewMustChangePwd] = useState(true);
 
-  // New OU Form State (can create child inside any selected OU!)
   const [newOuName, setNewOuName] = useState("");
   const [newOuLabel, setNewOuLabel] = useState("");
   const [newOuParentDn, setNewOuParentDn] = useState("OU=Corp,DC=nile,DC=local");
 
-  // Groups Interactive Drag-and-Drop State
   const [activeGroupName, setActiveGroupName] = useState<string>(
     adGroups[0]?.name ?? "Finance-Share-RW"
   );
@@ -133,13 +131,11 @@ function ActiveDirectoryWorkspaceInner() {
   const [dragDirection, setDragDirection] = useState<"add" | "remove" | null>(null);
   const [dropZoneActive, setDropZoneActive] = useState<"members" | "available" | null>(null);
 
-  // New Group Modal State
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupLabelAr, setNewGroupLabelAr] = useState("");
   const [newGroupDesc, setNewGroupDesc] = useState("");
   const [newGroupOu, setNewGroupOu] = useState("OU=Corp,DC=nile,DC=local");
 
-  // Zero-Touch Remote Domain Join State
   const unjoinedPcs = useMemo(
     () =>
       networkAssets.filter(
@@ -175,25 +171,24 @@ function ActiveDirectoryWorkspaceInner() {
     setTimeout(() => setToast(null), 5000);
   };
 
-  // Build authentic Windows ADUC Container Hierarchy
   const allContainers = useMemo(() => {
     return [
       {
         dn: DOMAIN_CONTROLLERS_DN,
         name: "Domain Controllers",
-        labelAr: "سيرفرات الدومين (DCs)",
+        label: isAr ? "سيرفرات الدومين (DCs)" : "Domain Controllers (DCs)",
         parentDn: DOMAIN_ROOT_DN,
         isSystem: true,
       },
       ...ous.map((o) => ({
         dn: o.dn,
         name: o.name,
-        labelAr: o.labelAr,
+        label: localizeText(lang, o.labelAr),
         parentDn: getParentDn(o.dn),
         isSystem: false,
       })),
     ];
-  }, [ous]);
+  }, [ous, isAr, lang]);
 
   const mapComputerToOuDn = (pc: (typeof networkAssets)[number]): string => {
     if (pc.category === "DC") return DOMAIN_CONTROLLERS_DN;
@@ -216,7 +211,6 @@ function ActiveDirectoryWorkspaceInner() {
     return uCount + cCount;
   };
 
-  // Objects directly inside the selected container (or entire domain if root is selected)
   const selectedChildOus = allContainers.filter(
     (c) => c.parentDn.toLowerCase() === selectedContainerDn.toLowerCase()
   );
@@ -231,6 +225,7 @@ function ActiveDirectoryWorkspaceInner() {
       inSelectedScope(u.ouDn) &&
       (!treeSearch.trim() ||
         u.displayName.toLowerCase().includes(treeSearch.toLowerCase()) ||
+        localizePersonName(lang, u.displayName).toLowerCase().includes(treeSearch.toLowerCase()) ||
         u.samAccountName.toLowerCase().includes(treeSearch.toLowerCase()))
   );
 
@@ -258,7 +253,6 @@ function ActiveDirectoryWorkspaceInner() {
       : links.some((l) => l.toLowerCase() === selectedContainerDn.toLowerCase());
   });
 
-  // Breadcrumb path for selected container (e.g. nile.local › Corp › Finance)
   const breadcrumbItems = useMemo(() => {
     const trail: { dn: string; label: string }[] = [];
     let cursor = selectedContainerDn;
@@ -279,23 +273,22 @@ function ActiveDirectoryWorkspaceInner() {
     () =>
       ous.map((o) => ({
         value: o.dn,
-        label: `${o.name} — ${o.labelAr}`,
+        label: `${o.name} — ${localizeText(lang, o.labelAr)}`,
         sublabel: o.dn,
       })),
-    [ous]
+    [ous, lang]
   );
 
   const userSelectOptions = useMemo(
     () =>
       adUsers.map((u) => ({
         value: u.samAccountName,
-        label: u.displayName,
-        sublabel: `${u.samAccountName} • ${u.department}`,
+        label: localizePersonName(lang, u.displayName),
+        sublabel: `${u.samAccountName} • ${localizeText(lang, u.department)}`,
       })),
-    [adUsers]
+    [adUsers, lang]
   );
 
-  // Recursive Windows ADUC Tree Node Renderer
   const renderTreeBranch = (parentDn: string, depth: number) => {
     const children = allContainers.filter(
       (c) => c.parentDn.toLowerCase() === parentDn.toLowerCase()
@@ -338,7 +331,12 @@ function ActiveDirectoryWorkspaceInner() {
                   if (draggingUserGuid && !node.isSystem) {
                     const aprId = draftMoveUserToOu(draggingUserGuid, node.dn);
                     if (aprId) {
-                      showToast(`تم نقل الموظف إلى الوحدة ${node.name}`, aprId);
+                      showToast(
+                        isAr
+                          ? `تم نقل الموظف إلى الوحدة ${node.name}`
+                          : `Staged move of user to OU ${node.name}`,
+                        aprId
+                      );
                     }
                     setSelectedContainerDn(node.dn);
                   }
@@ -369,7 +367,7 @@ function ActiveDirectoryWorkspaceInner() {
                       {isExpanded ? (
                         <ChevronDown className="w-3.5 h-3.5" />
                       ) : (
-                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <BranchChevron className="w-3.5 h-3.5" />
                       )}
                     </button>
                   ) : (
@@ -425,13 +423,13 @@ function ActiveDirectoryWorkspaceInner() {
       !activeGroup?.members.includes(u.samAccountName) &&
       (!groupUserSearch.trim() ||
         u.displayName.toLowerCase().includes(groupUserSearch.toLowerCase()) ||
+        localizePersonName(lang, u.displayName).toLowerCase().includes(groupUserSearch.toLowerCase()) ||
         u.samAccountName.toLowerCase().includes(groupUserSearch.toLowerCase()))
   );
   const memberUsersForGroup = adUsers.filter((u) =>
     activeGroup?.members.includes(u.samAccountName)
   );
 
-  // Zero-Touch Background Domain Join Runner
   const runZeroTouchBackgroundJoin = () => {
     if (selectedPcIds.length === 0 || joinRunning) return;
     setJoinRunning(true);
@@ -452,9 +450,12 @@ function ActiveDirectoryWorkspaceInner() {
         bulkPrefix,
         pcUserMap
       );
+      const count = selectedPcIds.length;
       setSelectedPcIds([]);
       showToast(
-        `تم تجهيز الضم الخلفي لـ ${selectedPcIds.length} أجهزة إلى الدومين nile.local!`,
+        isAr
+          ? `تم تجهيز الضم الخلفي لـ ${count} أجهزة إلى الدومين nile.local!`
+          : `Staged silent background domain join for ${count} PCs to nile.local!`,
         aprId
       );
     }, 1650);
@@ -480,12 +481,14 @@ foreach ($ip in $Targets) {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-2xl sm:text-3xl font-bold">
-            الدليل النشط والأجهزة (Active Directory)
+            {isAr ? "الدليل النشط والأجهزة (Active Directory)" : "Active Directory & Endpoints"}
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            تصفح شجرة الدومين `nile.local` كما في Windows Server، أدِر المجموعات بالسحب والإفلات، وضم الأجهزة تلقائياً.
+            {isAr
+              ? "تصفح شجرة الدومين nile.local كما في Windows Server، أدِر المجموعات بالسحب والإفلات، وضم الأجهزة تلقائياً."
+              : "Browse the live nile.local ADUC tree, manage security groups with drag-and-drop, and auto-join workstations."}
           </p>
         </div>
 
@@ -500,10 +503,10 @@ foreach ($ip in $Targets) {
               );
               setCreatingOuOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold transition cursor-pointer"
           >
             <FolderPlus className="w-4 h-4 text-[var(--lapis-600)]" />
-            <span>وحدة جديدة (OU)</span>
+            <span>{isAr ? "وحدة جديدة (OU)" : "New OU"}</span>
           </button>
           <button
             type="button"
@@ -516,10 +519,10 @@ foreach ($ip in $Targets) {
               }
               setCreatingUserOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold shadow-xs transition cursor-pointer"
           >
             <UserPlus className="w-4 h-4" />
-            <span>مستخدم جديد</span>
+            <span>{isAr ? "مستخدم جديد" : "New User"}</span>
           </button>
         </div>
       </div>
@@ -534,9 +537,11 @@ foreach ($ip in $Targets) {
             <button
               type="button"
               onClick={() => router.push(`/t/${tenantSlug}/approvals`)}
-              className="px-3 py-1 rounded-lg bg-[var(--secure)] text-white text-[11px] font-bold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-[var(--secure)] text-white text-[11px] font-bold cursor-pointer"
             >
-              توقيع الطلب ({toast.aprId}) بالبصمة ←
+              {isAr
+                ? `توقيع الطلب (${toast.aprId}) بالبصمة ←`
+                : `Sign Request (${toast.aprId}) w/ Passkey ->`}
             </button>
           )}
         </div>
@@ -545,48 +550,56 @@ foreach ($ip in $Targets) {
       {/* Clean 3-Tab Switcher */}
       <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs">
         {[
-          { id: "tree" as const, label: "شجرة الدومين (ADUC Explorer)", Icon: FolderTree },
-          { id: "groups" as const, label: `المجموعات (سحب وإفلات)`, Icon: UserCheck },
+          {
+            id: "tree" as const,
+            label: isAr ? "شجرة الدومين (ADUC Explorer)" : "Domain Tree (ADUC)",
+            Icon: FolderTree,
+          },
+          {
+            id: "groups" as const,
+            label: isAr ? "المجموعات (سحب وإفلات)" : "Security Groups (Drag & Drop)",
+            Icon: UserCheck,
+          },
           {
             id: "onboarding" as const,
-            label: `ضم الأجهزة للدومين تلقائياً (${unjoinedPcs.length})`,
+            label: isAr
+              ? `ضم الأجهزة للدومين تلقائياً (${unjoinedPcs.length})`
+              : `Bulk Domain Join (${unjoinedPcs.length})`,
             Icon: Laptop,
           },
-        ].map((t) => {
-          const Icon = t.Icon;
+        ].map((item) => {
+          const Icon = item.Icon;
           return (
             <button
-              key={t.id}
+              key={item.id}
               type="button"
-              onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                tab === t.id
+              onClick={() => setTab(item.id)}
+              className={`inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition cursor-pointer ${
+                tab === item.id
                   ? "bg-[var(--lapis-600)] text-white shadow-xs"
                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
-              <span>{t.label}</span>
+              <span>{item.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* ================= TAB 1: AUTHENTIC WINDOWS SERVER ADUC SPLIT-PANE TREE ================= */}
+      {/* ================= TAB 1: WINDOWS SERVER ADUC SPLIT-PANE TREE ================= */}
       {tab === "tree" && (
-        <div className="sanad-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[560px]">
-          {/* RIGHT PANE: Real Active Directory Hierarchy Tree (like Windows Server ADUC) */}
+        <div className="sanad-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[540px]">
           <aside className="lg:col-span-4 xl:col-span-3 border-b lg:border-b-0 lg:border-e border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-4 space-y-2">
             <div className="flex items-center justify-between px-1 pb-2 border-b border-[var(--border-subtle)]">
               <span className="text-xs font-bold text-[var(--text-secondary)]">
-                هيكل الدومين (AD Tree)
+                {isAr ? "هيكل الدومين (AD Tree)" : "Domain Hierarchy (AD Tree)"}
               </span>
               <span className="text-[10px] font-mono-tech text-[var(--text-muted)]">
                 nile.local
               </span>
             </div>
 
-            {/* Domain Root Node */}
             <div
               onClick={() => setSelectedContainerDn(DOMAIN_ROOT_DN)}
               className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs cursor-pointer transition ${
@@ -604,23 +617,21 @@ foreach ($ip in $Targets) {
               </span>
             </div>
 
-            {/* Recursive OUs Tree */}
             {renderTreeBranch(DOMAIN_ROOT_DN, 0)}
 
             <div className="pt-4 mt-4 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] leading-relaxed px-1">
-              تلميح: اسحب أي موظف من الجدول وأفلته على أي مجلد OU هنا لنقله فوراً.
+              {isAr
+                ? "تلميح: اسحب أي موظف من الجدول وأفلته على أي مجلد OU هنا لنقله فوراً."
+                : "Tip: Drag any employee row from the table and drop it onto an OU folder here to stage an immediate move."}
             </div>
           </aside>
 
-          {/* LEFT PANE: Selected OU Contents (Sub-OUs + Users + Computers + Groups + Linked GPOs) */}
-          <div className="lg:col-span-8 xl:col-span-9 flex flex-col">
-            {/* Explorer Top Path Bar & Actions */}
-            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3">
-              {/* Clickable Breadcrumb */}
+          <div className="lg:col-span-8 xl:col-span-9 flex flex-col min-w-0">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
                 {breadcrumbItems.map((bc, idx) => (
                   <React.Fragment key={bc.dn}>
-                    {idx > 0 && <ChevronLeft className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+                    {idx > 0 && <BranchChevron className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
                     <button
                       type="button"
                       onClick={() => setSelectedContainerDn(bc.dn)}
@@ -636,51 +647,71 @@ foreach ($ip in $Targets) {
                 ))}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative w-48">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-48">
                   <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute top-1/2 -translate-y-1/2 start-2.5" />
                   <input
                     value={treeSearch}
                     onChange={(e) => setTreeSearch(e.target.value)}
-                    placeholder="بحث داخل المجلد…"
-                    className="w-full ps-8 pe-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs outline-none focus:border-[var(--lapis-600)]"
+                    placeholder={isAr ? "بحث داخل المجلد…" : "Search container…"}
+                    className="w-full ps-8 pe-2.5 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs outline-none focus:border-[var(--lapis-600)]"
                   />
                 </div>
                 {selectedContainerDn !== DOMAIN_CONTROLLERS_DN && (
                   <button
                     type="button"
                     onClick={() => setLinkGpoModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--lapis-50)] hover:bg-[var(--lapis-100)] text-[var(--lapis-600)] text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[36px] rounded-lg bg-[var(--lapis-50)] hover:bg-[var(--lapis-100)] text-[var(--lapis-600)] text-xs font-bold cursor-pointer"
                   >
                     <Shield className="w-3.5 h-3.5" />
-                    <span>+ ربط GPO هنا</span>
+                    <span>{isAr ? "+ ربط GPO هنا" : "+ Link GPO Here"}</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Object Type Filter Bar */}
-            <div className="px-5 py-2.5 border-b border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/40 flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="px-4 sm:px-5 py-2.5 border-b border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/40 flex flex-wrap items-center gap-1.5 text-xs">
               {[
                 {
                   id: "all" as const,
-                  label: `الكل (${
-                    selectedChildOus.length +
-                    selectedUsers.length +
-                    selectedComputers.length +
-                    selectedGroups.length
-                  })`,
+                  label: isAr
+                    ? `الكل (${
+                        selectedChildOus.length +
+                        selectedUsers.length +
+                        selectedComputers.length +
+                        selectedGroups.length
+                      })`
+                    : `All (${
+                        selectedChildOus.length +
+                        selectedUsers.length +
+                        selectedComputers.length +
+                        selectedGroups.length
+                      })`,
                 },
-                { id: "users" as const, label: `المستخدمون (${selectedUsers.length})` },
-                { id: "computers" as const, label: `الأجهزة (${selectedComputers.length})` },
-                { id: "groups" as const, label: `المجموعات (${selectedGroups.length})` },
-                { id: "gpos" as const, label: `سياسات GPO (${selectedGpos.length})` },
+                {
+                  id: "users" as const,
+                  label: isAr ? `المستخدمون (${selectedUsers.length})` : `Users (${selectedUsers.length})`,
+                },
+                {
+                  id: "computers" as const,
+                  label: isAr
+                    ? `الأجهزة (${selectedComputers.length})`
+                    : `Computers (${selectedComputers.length})`,
+                },
+                {
+                  id: "groups" as const,
+                  label: isAr ? `المجموعات (${selectedGroups.length})` : `Groups (${selectedGroups.length})`,
+                },
+                {
+                  id: "gpos" as const,
+                  label: isAr ? `سياسات GPO (${selectedGpos.length})` : `Linked GPOs (${selectedGpos.length})`,
+                },
               ].map((pill) => (
                 <button
                   key={pill.id}
                   type="button"
                   onClick={() => setObjectFilter(pill.id)}
-                  className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                     objectFilter === pill.id
                       ? "bg-[var(--lapis-600)] text-white"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
@@ -691,20 +722,18 @@ foreach ($ip in $Targets) {
               ))}
             </div>
 
-            {/* Classic Clean Explorer Table of Everything inside Selected OU */}
             <div className="flex-1 overflow-x-auto">
-              <table className="w-full text-start text-xs">
+              <table className="w-full min-w-[600px] text-start text-xs">
                 <thead className="bg-[var(--bg-subtle)]/55 text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
                   <tr>
-                    <th className="p-3 text-start">الاسم</th>
-                    <th className="p-3 text-start">النوع</th>
-                    <th className="p-3 text-start">التفاصيل / الجهاز</th>
-                    <th className="p-3 text-start">الحالة</th>
-                    <th className="p-3 text-end">إجراء</th>
+                    <th className="p-3 text-start">{isAr ? "الاسم" : "Name"}</th>
+                    <th className="p-3 text-start">{isAr ? "النوع" : "Type"}</th>
+                    <th className="p-3 text-start">{isAr ? "التفاصيل / الجهاز" : "Details / Device"}</th>
+                    <th className="p-3 text-start">{isAr ? "الحالة" : "Status"}</th>
+                    <th className="p-3 text-end">{isAr ? "إجراء" : "Action"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]/70">
-                  {/* 1. Sub-OUs Folders */}
                   {objectFilter === "all" &&
                     selectedChildOus.map((sub) => (
                       <tr
@@ -723,26 +752,31 @@ foreach ($ip in $Targets) {
                             <Folder className="w-4 h-4 text-[var(--lapis-600)] shrink-0" />
                             <span className="font-mono-tech">{sub.name}</span>
                             <span className="text-[var(--text-muted)] font-normal">
-                              ({sub.labelAr})
+                              ({sub.label})
                             </span>
                           </div>
                         </td>
                         <td className="p-3 text-[var(--text-secondary)]">
-                          وحدة تنظيمية (OU)
+                          {isAr ? "وحدة تنظيمية (OU)" : "Organizational Unit (OU)"}
                         </td>
                         <td className="p-3 text-[var(--text-muted)]">
-                          تحتوي على {countObjectsInBranch(sub.dn)} عناصر
+                          {isAr
+                            ? `تحتوي على ${countObjectsInBranch(sub.dn)} عناصر`
+                            : `Contains ${countObjectsInBranch(sub.dn)} objects`}
                         </td>
                         <td className="p-3">
-                          <SeverityBadge kind="info" customLabel="مجلد" />
+                          <SeverityBadge
+                            kind="info"
+                            lang={lang}
+                            customLabel={isAr ? "مجلد" : "Container"}
+                          />
                         </td>
                         <td className="p-3 text-end text-[var(--lapis-600)] font-bold">
-                          فتح ←
+                          {isAr ? "فتح ←" : "Open ->"}
                         </td>
                       </tr>
                     ))}
 
-                  {/* 2. Users inside OU (Draggable to move OU!) */}
                   {(objectFilter === "all" || objectFilter === "users") &&
                     selectedUsers.map((u) => (
                       <tr
@@ -762,29 +796,49 @@ foreach ($ip in $Targets) {
                               <User className="w-3.5 h-3.5" />
                             </div>
                             <div>
-                              <div className="font-bold text-sm">{u.displayName}</div>
+                              <div className="font-bold text-sm">
+                                {localizePersonName(lang, u.displayName)}
+                              </div>
                               <div className="font-mono-tech text-[11px] text-[var(--text-muted)]">
                                 {u.samAccountName}
                               </div>
                             </div>
                           </div>
                         </td>
-                        <td className="p-3 text-[var(--text-secondary)]">مستخدم (User)</td>
+                        <td className="p-3 text-[var(--text-secondary)]">
+                          {isAr ? "مستخدم (User)" : "User Account"}
+                        </td>
                         <td className="p-3">
-                          <div className="text-[var(--text-secondary)]">{u.department}</div>
+                          <div className="text-[var(--text-secondary)]">
+                            {localizeText(lang, u.department)}
+                          </div>
                           <div className="font-mono-tech text-[11px] text-[var(--text-muted)]">
                             PC: {u.allowedWorkstationsCsv}
                           </div>
                         </td>
                         <td className="p-3">
                           {!u.enabled ? (
-                            <SeverityBadge kind="warning" customLabel="معطّل" />
+                            <SeverityBadge
+                              kind="warning"
+                              lang={lang}
+                              customLabel={isAr ? "معطّل" : "Disabled"}
+                            />
                           ) : u.lastLogonDaysAgo >= 60 ? (
-                            <SeverityBadge kind="critical" customLabel={`خامل ${u.lastLogonDaysAgo} يوم`} />
+                            <SeverityBadge
+                              kind="critical"
+                              lang={lang}
+                              customLabel={
+                                isAr ? `خامل ${u.lastLogonDaysAgo} يوم` : `Stale ${u.lastLogonDaysAgo}d`
+                              }
+                            />
                           ) : u.isShadowAdmin ? (
-                            <SeverityBadge kind="critical" customLabel="Shadow Admin" />
+                            <SeverityBadge kind="critical" lang={lang} customLabel="Shadow Admin" />
                           ) : (
-                            <SeverityBadge kind="secure" customLabel="نشط" />
+                            <SeverityBadge
+                              kind="secure"
+                              lang={lang}
+                              customLabel={isAr ? "نشط" : "Active"}
+                            />
                           )}
                         </td>
                         <td className="p-3 text-end">
@@ -794,16 +848,15 @@ foreach ($ip in $Targets) {
                               setEditingUser(u);
                               setEditModalTab("general");
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-[var(--lapis-600)] bg-[var(--bg-surface)] text-xs font-bold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-[var(--border-subtle)] hover:border-[var(--lapis-600)] bg-[var(--bg-surface)] text-xs font-bold cursor-pointer"
                           >
                             <Settings2 className="w-3.5 h-3.5 text-[var(--lapis-600)]" />
-                            <span>خصائص</span>
+                            <span>{isAr ? "خصائص" : "Properties"}</span>
                           </button>
                         </td>
                       </tr>
                     ))}
 
-                  {/* 3. Computers inside OU */}
                   {(objectFilter === "all" || objectFilter === "computers") &&
                     selectedComputers.map((pc) => (
                       <tr key={pc.id} className="hover:bg-[var(--bg-subtle)]/40 transition">
@@ -830,20 +883,26 @@ foreach ($ip in $Targets) {
                           {pc.category === "DC"
                             ? "Domain Controller"
                             : pc.category === "Server"
-                            ? "سيرفر (Server)"
-                            : "جهاز موظف (Computer)"}
+                            ? isAr ? "سيرفر (Server)" : "Member Server"
+                            : isAr ? "جهاز موظف (Computer)" : "Workstation"}
                         </td>
                         <td className="p-3 font-mono-tech text-[11px] text-[var(--text-secondary)]">
-                          {pc.ip} • {pc.assignedUser ? `مستخدم: ${pc.assignedUser}` : pc.site}
+                          {pc.ip} •{" "}
+                          {pc.assignedUser
+                            ? isAr ? `مستخدم: ${pc.assignedUser}` : `Owner: ${pc.assignedUser}`
+                            : localizeSite(lang, pc.site)}
                         </td>
                         <td className="p-3">
-                          <SeverityBadge kind="secure" customLabel="منضم للدومين" />
+                          <SeverityBadge
+                            kind="secure"
+                            lang={lang}
+                            customLabel={isAr ? "منضم للدومين" : "Domain Joined"}
+                          />
                         </td>
                         <td className="p-3 text-end text-[var(--text-muted)]">—</td>
                       </tr>
                     ))}
 
-                  {/* 4. Groups inside OU */}
                   {(objectFilter === "all" || objectFilter === "groups") &&
                     selectedGroups.map((g) => (
                       <tr
@@ -862,31 +921,38 @@ foreach ($ip in $Targets) {
                             <div>
                               <div className="font-mono-tech font-bold">{g.name}</div>
                               <div className="text-[11px] text-[var(--text-muted)]">
-                                {g.displayNameAr}
+                                {localizeText(lang, g.displayNameAr)}
                               </div>
                             </div>
                           </div>
                         </td>
                         <td className="p-3 text-[var(--text-secondary)]">
-                          مجموعة أمان ({g.scope})
+                          {isAr ? `مجموعة أمان (${g.scope})` : `Security Group (${g.scope})`}
                         </td>
                         <td className="p-3 text-[var(--text-secondary)]">
-                          {g.members.length} أعضاء
+                          {isAr ? `${g.members.length} أعضاء` : `${g.members.length} members`}
                         </td>
                         <td className="p-3">
                           {g.isPrivileged ? (
-                            <SeverityBadge kind="warning" customLabel="حساسة" />
+                            <SeverityBadge
+                              kind="warning"
+                              lang={lang}
+                              customLabel={isAr ? "حساسة" : "Privileged"}
+                            />
                           ) : (
-                            <SeverityBadge kind="info" customLabel="قياسية" />
+                            <SeverityBadge
+                              kind="info"
+                              lang={lang}
+                              customLabel={isAr ? "قياسية" : "Standard"}
+                            />
                           )}
                         </td>
                         <td className="p-3 text-end text-[var(--lapis-600)] font-bold">
-                          إدارة الأعضاء ←
+                          {isAr ? "إدارة الأعضاء ←" : "Manage Members ->"}
                         </td>
                       </tr>
                     ))}
 
-                  {/* 5. Linked GPOs on OU */}
                   {objectFilter === "gpos" &&
                     selectedGpos.map((g) => (
                       <tr key={g.id} className="hover:bg-[var(--bg-subtle)]/40 transition">
@@ -896,14 +962,19 @@ foreach ($ip in $Targets) {
                             <span className="font-mono-tech font-bold">{g.name}</span>
                           </div>
                         </td>
-                        <td className="p-3 text-[var(--text-secondary)]">سياسة مجموعة (GPO)</td>
+                        <td className="p-3 text-[var(--text-secondary)]">
+                          {isAr ? "سياسة مجموعة (GPO)" : "Group Policy (GPO)"}
+                        </td>
                         <td className="p-3 text-[var(--text-muted)]">
-                          {g.settings.length} إعدادات مفعلة
+                          {isAr
+                            ? `${g.settings.length} إعدادات مفعلة`
+                            : `${g.settings.length} active settings`}
                         </td>
                         <td className="p-3">
                           <SeverityBadge
                             kind={g.source === "sanad" ? "secure" : g.source === "drift" ? "drift" : "info"}
-                            customLabel={g.statusLabelAr}
+                            lang={lang}
+                            customLabel={localizeText(lang, g.statusLabelAr)}
                           />
                         </td>
                         <td className="p-3 text-end">
@@ -911,11 +982,14 @@ foreach ($ip in $Targets) {
                             type="button"
                             onClick={() => {
                               const aprId = draftUnlinkGpoFromOu(g.id, selectedContainerDn);
-                              showToast(`تم فك ربط ${g.name}`, aprId);
+                              showToast(
+                                isAr ? `تم فك ربط ${g.name}` : `Staged unlink for ${g.name}`,
+                                aprId
+                              );
                             }}
                             className="text-xs font-bold text-[var(--critical)] hover:underline cursor-pointer"
                           >
-                            فك الربط
+                            {isAr ? "فك الربط" : "Unlink"}
                           </button>
                         </td>
                       </tr>
@@ -939,7 +1013,7 @@ foreach ($ip in $Targets) {
                     key={g.name}
                     type="button"
                     onClick={() => setActiveGroupName(g.name)}
-                    className={`px-4 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+                    className={`px-4 py-2.5 min-h-[40px] rounded-xl border text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
                       selected
                         ? "bg-[var(--lapis-600)] border-[var(--lapis-600)] text-white shadow-sm"
                         : "bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--lapis-500)]"
@@ -961,33 +1035,37 @@ foreach ($ip in $Targets) {
             <button
               type="button"
               onClick={() => setCreatingGroupOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold transition cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[var(--lapis-600)]" />
-              <span>مجموعة جديدة</span>
+              <span>{isAr ? "مجموعة جديدة" : "New Group"}</span>
             </button>
           </div>
 
           <div className="sanad-card p-4 flex flex-wrap items-center justify-between gap-3 bg-[var(--lapis-50)]/45">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono-tech font-bold text-sm">{activeGroup.name}</span>
                 <span className="text-xs font-bold text-[var(--text-secondary)]">
-                  — {activeGroup.displayNameAr}
+                  — {localizeText(lang, activeGroup.displayNameAr)}
                 </span>
               </div>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                {activeGroup.description}
+                {localizeText(lang, activeGroup.description)}
               </p>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--lapis-600)]">
               <ArrowLeftRight className="w-4 h-4" />
-              <span>اسحب أي موظف من اليمين لليسار لإضافته فوراً</span>
+              <span>
+                {isAr
+                  ? "اسحب أي موظف من اليمين لليسار لإضافته فوراً"
+                  : "Drag any user across panels or tap + Add to stage membership changes"}
+              </span>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* RIGHT: Available Users */}
+            {/* Available Users */}
             <div
               onDragOver={(e) => {
                 if (dragDirection === "remove") {
@@ -1005,7 +1083,12 @@ foreach ($ip in $Targets) {
                     draggingUserSam,
                     false
                   );
-                  showToast(`تمت إزالة ${draggingUserSam} من ${activeGroup.name}`, aprId);
+                  showToast(
+                    isAr
+                      ? `تمت إزالة ${draggingUserSam} من ${activeGroup.name}`
+                      : `Staged removal of ${draggingUserSam} from ${activeGroup.name}`,
+                    aprId
+                  );
                 }
                 setDraggingUserSam(null);
                 setDragDirection(null);
@@ -1016,70 +1099,81 @@ foreach ($ip in $Targets) {
                   : ""
               }`}
             >
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="font-bold text-sm">
-                  الموظفون المتاحون ({availableUsersForGroup.length})
+                  {isAr
+                    ? `الموظفون المتاحون (${availableUsersForGroup.length})`
+                    : `Available Users (${availableUsersForGroup.length})`}
                 </h3>
-                <div className="relative w-44">
+                <div className="relative w-full sm:w-44">
                   <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute top-1/2 -translate-y-1/2 start-2.5" />
                   <input
                     value={groupUserSearch}
                     onChange={(e) => setGroupUserSearch(e.target.value)}
-                    placeholder="بحث…"
+                    placeholder={isAr ? "بحث…" : "Search…"}
                     className="w-full ps-8 pe-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs outline-none"
                   />
                 </div>
               </div>
 
               <div className="space-y-2.5 min-h-[240px]">
-                {availableUsersForGroup.map((u) => (
-                  <div
-                    key={u.objectGuid}
-                    draggable
-                    onDragStart={() => {
-                      setDraggingUserSam(u.samAccountName);
-                      setDragDirection("add");
-                    }}
-                    onDragEnd={() => {
-                      setDraggingUserSam(null);
-                      setDragDirection(null);
-                      setDropZoneActive(null);
-                    }}
-                    className={`p-3.5 rounded-xl border bg-[var(--bg-canvas)]/70 flex items-center justify-between gap-3 cursor-grab active:cursor-grabbing transition ${
-                      draggingUserSam === u.samAccountName
-                        ? "opacity-45 scale-95 border-[var(--lapis-600)]"
-                        : "border-[var(--border-subtle)] hover:border-[var(--lapis-500)] hover:-translate-y-0.5 hover:shadow-sm"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <GripVertical className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                      <div className="w-9 h-9 rounded-full bg-[var(--lapis-100)] text-[var(--lapis-600)] text-xs font-bold flex items-center justify-center shrink-0">
-                        {u.displayName.slice(0, 1)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm truncate">{u.displayName}</div>
-                        <div className="text-[11px] text-[var(--text-muted)] truncate">
-                          {u.department} • <span className="font-mono-tech">{u.samAccountName}</span>
+                {availableUsersForGroup.map((u) => {
+                  const displayName = localizePersonName(lang, u.displayName);
+                  return (
+                    <div
+                      key={u.objectGuid}
+                      draggable
+                      onDragStart={() => {
+                        setDraggingUserSam(u.samAccountName);
+                        setDragDirection("add");
+                      }}
+                      onDragEnd={() => {
+                        setDraggingUserSam(null);
+                        setDragDirection(null);
+                        setDropZoneActive(null);
+                      }}
+                      className={`p-3.5 rounded-xl border bg-[var(--bg-canvas)]/70 flex items-center justify-between gap-3 cursor-grab active:cursor-grabbing transition ${
+                        draggingUserSam === u.samAccountName
+                          ? "opacity-45 scale-95 border-[var(--lapis-600)]"
+                          : "border-[var(--border-subtle)] hover:border-[var(--lapis-500)] hover:-translate-y-0.5 hover:shadow-sm"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <GripVertical className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                        <div className="w-9 h-9 rounded-full bg-[var(--lapis-100)] text-[var(--lapis-600)] text-xs font-bold flex items-center justify-center shrink-0">
+                          {displayName.slice(0, 1)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm truncate">{displayName}</div>
+                          <div className="text-[11px] text-[var(--text-muted)] truncate">
+                            {localizeText(lang, u.department)} •{" "}
+                            <span className="font-mono-tech">{u.samAccountName}</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const aprId = draftToggleGroupMember(activeGroup.name, u.samAccountName, true);
-                        showToast(`تمت إضافة ${u.displayName} إلى ${activeGroup.name}`, aprId);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-[var(--lapis-50)] hover:bg-[var(--lapis-600)] text-[var(--lapis-600)] hover:text-white text-xs font-bold transition cursor-pointer shrink-0"
-                    >
-                      + إضافة
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const aprId = draftToggleGroupMember(activeGroup.name, u.samAccountName, true);
+                          showToast(
+                            isAr
+                              ? `تمت إضافة ${displayName} إلى ${activeGroup.name}`
+                              : `Staged addition of ${displayName} to ${activeGroup.name}`,
+                            aprId
+                          );
+                        }}
+                        className="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[var(--lapis-50)] hover:bg-[var(--lapis-600)] text-[var(--lapis-600)] hover:text-white text-xs font-bold transition cursor-pointer shrink-0"
+                      >
+                        {isAr ? "+ إضافة" : "+ Add"}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            {/* LEFT: Active Group Members Drop Zone */}
+            {/* Active Group Members Drop Zone */}
             <div
               onDragOver={(e) => {
                 if (dragDirection === "add") {
@@ -1097,7 +1191,12 @@ foreach ($ip in $Targets) {
                     draggingUserSam,
                     true
                   );
-                  showToast(`تمت إضافة ${draggingUserSam} إلى ${activeGroup.name}`, aprId);
+                  showToast(
+                    isAr
+                      ? `تمت إضافة ${draggingUserSam} إلى ${activeGroup.name}`
+                      : `Staged addition of ${draggingUserSam} to ${activeGroup.name}`,
+                    aprId
+                  );
                 }
                 setDraggingUserSam(null);
                 setDragDirection(null);
@@ -1110,56 +1209,70 @@ foreach ($ip in $Targets) {
                   : ""
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-sm text-[var(--lapis-600)]">
-                  أعضاء المجموعة الحاليون ({memberUsersForGroup.length})
+                  {isAr
+                    ? `أعضاء المجموعة الحاليون (${memberUsersForGroup.length})`
+                    : `Current Group Members (${memberUsersForGroup.length})`}
                 </h3>
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  {dragDirection === "add" ? "أفلت الموظف هنا للإضافة ↓" : "اسحب لليمين للإزالة"}
+                  {dragDirection === "add"
+                    ? isAr ? "أفلت الموظف هنا للإضافة ↓" : "Drop user here to add"
+                    : isAr ? "اسحب لليمين للإزالة" : "Drag out or tap X to remove"}
                 </span>
               </div>
 
               <div className="space-y-2.5 min-h-[240px]">
-                {memberUsersForGroup.map((u) => (
-                  <div
-                    key={u.objectGuid}
-                    draggable
-                    onDragStart={() => {
-                      setDraggingUserSam(u.samAccountName);
-                      setDragDirection("remove");
-                    }}
-                    onDragEnd={() => {
-                      setDraggingUserSam(null);
-                      setDragDirection(null);
-                      setDropZoneActive(null);
-                    }}
-                    className="p-3.5 rounded-xl border border-[var(--lapis-500)]/30 bg-[var(--lapis-50)]/45 flex items-center justify-between gap-3 cursor-grab active:cursor-grabbing"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <GripVertical className="w-4 h-4 text-[var(--lapis-600)] shrink-0" />
-                      <div className="w-9 h-9 rounded-full bg-[var(--lapis-600)] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                        {u.displayName.slice(0, 1)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm truncate">{u.displayName}</div>
-                        <div className="text-[11px] text-[var(--text-muted)] truncate">
-                          {u.department} • <span className="font-mono-tech">{u.samAccountName}</span>
+                {memberUsersForGroup.map((u) => {
+                  const displayName = localizePersonName(lang, u.displayName);
+                  return (
+                    <div
+                      key={u.objectGuid}
+                      draggable
+                      onDragStart={() => {
+                        setDraggingUserSam(u.samAccountName);
+                        setDragDirection("remove");
+                      }}
+                      onDragEnd={() => {
+                        setDraggingUserSam(null);
+                        setDragDirection(null);
+                        setDropZoneActive(null);
+                      }}
+                      className="p-3.5 rounded-xl border border-[var(--lapis-500)]/30 bg-[var(--lapis-50)]/45 flex items-center justify-between gap-3 cursor-grab active:cursor-grabbing"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <GripVertical className="w-4 h-4 text-[var(--lapis-600)] shrink-0" />
+                        <div className="w-9 h-9 rounded-full bg-[var(--lapis-600)] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                          {displayName.slice(0, 1)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm truncate">{displayName}</div>
+                          <div className="text-[11px] text-[var(--text-muted)] truncate">
+                            {localizeText(lang, u.department)} •{" "}
+                            <span className="font-mono-tech">{u.samAccountName}</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const aprId = draftToggleGroupMember(activeGroup.name, u.samAccountName, false);
-                        showToast(`تمت إزالة ${u.displayName} من ${activeGroup.name}`, aprId);
-                      }}
-                      className="p-1.5 rounded-lg hover:bg-[var(--critical-bg)] text-[var(--text-muted)] hover:text-[var(--critical)] cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const aprId = draftToggleGroupMember(activeGroup.name, u.samAccountName, false);
+                          showToast(
+                            isAr
+                              ? `تمت إزالة ${displayName} من ${activeGroup.name}`
+                              : `Staged removal of ${displayName} from ${activeGroup.name}`,
+                            aprId
+                          );
+                        }}
+                        className="p-2 rounded-lg hover:bg-[var(--critical-bg)] text-[var(--text-muted)] hover:text-[var(--critical)] cursor-pointer"
+                        aria-label={isAr ? "إزالة العضو" : "Remove member"}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1169,26 +1282,36 @@ foreach ($ip in $Targets) {
       {/* ================= TAB 3: ZERO-TOUCH REMOTE BACKGROUND DOMAIN JOIN ================= */}
       {tab === "onboarding" && (
         <div className="space-y-5">
-          <div className="rounded-2xl bg-[#10173B] text-white p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="rounded-2xl bg-[#10173B] text-white p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
             <div className="space-y-1.5 max-w-2xl">
               <div className="inline-flex items-center gap-2 text-xs font-bold text-[#86F5C8]">
                 <Laptop className="w-4 h-4" />
-                <span>ضم جماعي في الخلفية بدون القعود على جهاز جهاز</span>
+                <span>
+                  {isAr
+                    ? "ضم جماعي في الخلفية بدون القعود على جهاز جهاز"
+                    : "Zero-Touch Bulk Domain Join — No Desk-to-Desk Visits"}
+                </span>
               </div>
               <h2 className="font-display text-xl sm:text-2xl font-bold">
-                اكتشفنا {unjoinedPcs.length} أجهزة Windows على الشبكة غير منضمة للدومين بعد.
+                {isAr
+                  ? `اكتشفنا ${unjoinedPcs.length} أجهزة Windows على الشبكة غير منضمة للدومين بعد.`
+                  : `Discovered ${unjoinedPcs.length} Windows workstations on LAN not yet domain-joined.`}
               </h2>
               <p className="text-xs text-[#C7CBE2] leading-relaxed">
-                حدّد الأجهزة والوحدة التنظيمية والموظف لكل جهاز، والسينسور المحلي يدفع حزمة الانضمام ويعيد تشغيلهم تلقائياً في الخلفية بدون ما تفتح Settings → About على أي جهاز.
+                {isAr
+                  ? "حدّد الأجهزة والوحدة التنظيمية والموظف لكل جهاز، والسينسور المحلي يدفع حزمة الانضمام ويعيد تشغيلهم تلقائياً في الخلفية بدون ما تفتح Settings → About على أي جهاز."
+                  : "Pick target machines, destination OU, and assigned owner — SiteSensor pushes Offline Domain Join (ODJ) packages silently in the background."}
               </p>
             </div>
 
             <button
               type="button"
               onClick={() => setSelectedPcIds(unjoinedPcs.map((p) => p.id))}
-              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer shrink-0"
+              className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer shrink-0"
             >
-              تحديد كل الأجهزة ({unjoinedPcs.length})
+              {isAr
+                ? `تحديد كل الأجهزة (${unjoinedPcs.length})`
+                : `Select All PCs (${unjoinedPcs.length})`}
             </button>
           </div>
 
@@ -1197,15 +1320,16 @@ foreach ($ip in $Targets) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-[var(--text-secondary)]">
-                    الوحدة التنظيمية المستهدفة (OU)
+                    {isAr ? "الوحدة التنظيمية المستهدفة (OU)" : "Target Organizational Unit (OU)"}
                   </label>
-                  <SanadSelect value={bulkOu} onChange={setBulkOu} options={ouSelectOptions} />
+                  <SanadSelect lang={lang} value={bulkOu} onChange={setBulkOu} options={ouSelectOptions} />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-[var(--text-secondary)]">
-                    نمط تسمية الأجهزة
+                    {isAr ? "نمط تسمية الأجهزة" : "Hostname Prefix Pattern"}
                   </label>
                   <input
+                    dir="ltr"
                     value={bulkPrefix}
                     onChange={(e) => setBulkPrefix(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm font-mono-tech outline-none focus:border-[var(--lapis-600)]"
@@ -1225,7 +1349,9 @@ foreach ($ip in $Targets) {
                 >
                   <div className="font-bold text-xs flex items-center gap-2 text-[var(--lapis-600)]">
                     <Play className="w-3.5 h-3.5" />
-                    <span>دفع مباشر في الخلفية عبر السينسور</span>
+                    <span>
+                      {isAr ? "دفع مباشر في الخلفية عبر السينسور" : "Direct Background Push via Sensor"}
+                    </span>
                   </div>
                 </button>
 
@@ -1240,7 +1366,9 @@ foreach ($ip in $Targets) {
                 >
                   <div className="font-bold text-xs flex items-center gap-2 text-[var(--lapis-600)]">
                     <Terminal className="w-3.5 h-3.5" />
-                    <span>سكربت PowerShell صامت موحّد</span>
+                    <span>
+                      {isAr ? "سكربت PowerShell صامت موحّد" : "Unified Silent PowerShell Script"}
+                    </span>
                   </div>
                 </button>
               </div>
@@ -1249,8 +1377,11 @@ foreach ($ip in $Targets) {
             <div className="lg:col-span-5 sanad-card p-5 flex flex-col justify-between gap-4">
               {joinMethod === "winrm_push" ? (
                 <div className="space-y-2.5">
-                  <div className="text-xs font-bold">صلاحية الدفع المحلي لمرة واحدة</div>
+                  <div className="text-xs font-bold">
+                    {isAr ? "صلاحية الدفع المحلي لمرة واحدة" : "One-Time Local Push Credential"}
+                  </div>
                   <input
+                    dir="ltr"
                     value={localAdminUser}
                     onChange={(e) => setLocalAdminUser(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none"
@@ -1259,7 +1390,11 @@ foreach ($ip in $Targets) {
                     type="password"
                     value={localAdminPass}
                     onChange={(e) => setLocalAdminPass(e.target.value)}
-                    placeholder="كلمة مرور Local Admin (لا تُحفظ في السحابة)"
+                    placeholder={
+                      isAr
+                        ? "كلمة مرور Local Admin (لا تُحفظ في السحابة)"
+                        : "Local Admin Password (never stored in cloud)"
+                    }
                     className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs outline-none"
                   />
                   <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
@@ -1269,13 +1404,17 @@ foreach ($ip in $Targets) {
                       onChange={(e) => setSilentReboot(e.target.checked)}
                       className="accent-[var(--lapis-600)] w-4 h-4"
                     />
-                    <span>إعادة تشغيل صامتة بعد الانضمام</span>
+                    <span>
+                      {isAr ? "إعادة تشغيل صامتة بعد الانضمام" : "Silent automatic reboot after domain join"}
+                    </span>
                   </label>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold">أمر التشغيل الموحّد</span>
+                    <span className="text-xs font-bold">
+                      {isAr ? "أمر التشغيل الموحّد" : "Unified Provisioning Script"}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1286,7 +1425,11 @@ foreach ($ip in $Targets) {
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--lapis-50)] text-[var(--lapis-600)] text-[11px] font-bold cursor-pointer"
                     >
                       {copiedScript ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedScript ? "تم النسخ ✓" : "نسخ"}</span>
+                      <span>
+                        {copiedScript
+                          ? isAr ? "تم النسخ ✓" : "Copied ✓"
+                          : isAr ? "نسخ" : "Copy"}
+                      </span>
                     </button>
                   </div>
                   <pre
@@ -1302,15 +1445,19 @@ foreach ($ip in $Targets) {
                 type="button"
                 disabled={selectedPcIds.length === 0 || joinRunning}
                 onClick={runZeroTouchBackgroundJoin}
-                className="w-full py-3 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] disabled:opacity-45 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-3 min-h-[44px] rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] disabled:opacity-45 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
               >
                 {joinRunning ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>جاري الانضمام في الخلفية…</span>
+                    <span>{isAr ? "جاري الانضمام في الخلفية…" : "Joining in background…"}</span>
                   </>
                 ) : (
-                  <span>ضم {selectedPcIds.length} أجهزة للدومين تلقائياً ←</span>
+                  <span>
+                    {isAr
+                      ? `ضم ${selectedPcIds.length} أجهزة للدومين تلقائياً ←`
+                      : `Auto-Join ${selectedPcIds.length} PCs to Domain ->`}
+                  </span>
                 )}
               </button>
             </div>
@@ -1320,17 +1467,21 @@ foreach ($ip in $Targets) {
             {unjoinedPcs.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <CheckCircle2 className="w-10 h-10 text-[var(--secure)] mx-auto" />
-                <div className="font-bold text-sm">كل أجهزة الشبكة منضمة للدومين بنجاح ✓</div>
+                <div className="font-bold text-sm">
+                  {isAr
+                    ? "كل أجهزة الشبكة منضمة للدومين بنجاح ✓"
+                    : "All discovered workstations are joined to the domain ✓"}
+                </div>
               </div>
             ) : (
-              <table className="w-full text-start text-xs">
+              <table className="w-full min-w-[680px] text-start text-xs">
                 <thead className="bg-[var(--bg-subtle)]/75 text-[var(--text-secondary)]">
                   <tr>
-                    <th className="p-3.5 w-10">تحديد</th>
-                    <th className="p-3.5 text-start">الجهاز المكتشف</th>
-                    <th className="p-3.5 text-start">الاسم الجديد</th>
-                    <th className="p-3.5 text-start">الموظف المخصص</th>
-                    <th className="p-3.5 text-start">الحالة</th>
+                    <th className="p-3.5 w-10">{isAr ? "تحديد" : "Select"}</th>
+                    <th className="p-3.5 text-start">{isAr ? "الجهاز المكتشف" : "Discovered PC"}</th>
+                    <th className="p-3.5 text-start">{isAr ? "الاسم الجديد" : "Target Hostname"}</th>
+                    <th className="p-3.5 text-start">{isAr ? "الموظف المخصص" : "Assigned Owner"}</th>
+                    <th className="p-3.5 text-start">{isAr ? "الحالة" : "Status"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -1353,7 +1504,9 @@ foreach ($ip in $Targets) {
                         </td>
                         <td className="p-3.5">
                           <div className="font-mono-tech font-bold text-sm">{pc.hostname}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">{pc.ip} • {pc.vendor}</div>
+                          <div className="text-[11px] text-[var(--text-muted)]">
+                            {pc.ip} • {pc.vendor}
+                          </div>
                         </td>
                         <td className="p-3.5 font-mono-tech font-bold text-[var(--lapis-600)]">
                           {bulkPrefix}-{String(idx + 1).padStart(2, "0")}.nile.local
@@ -1362,6 +1515,7 @@ foreach ($ip in $Targets) {
                           <SanadSelect
                             compact
                             searchable
+                            lang={lang}
                             value={pcUserMap[pc.id] ?? adUsers[0]?.samAccountName ?? ""}
                             onChange={(val) => setPcUserMap((prev) => ({ ...prev, [pc.id]: val }))}
                             options={userSelectOptions}
@@ -1376,7 +1530,11 @@ foreach ($ip in $Targets) {
                               </div>
                             </div>
                           ) : (
-                            <SeverityBadge kind="secure" customLabel="جاهز للدفع" />
+                            <SeverityBadge
+                              kind="secure"
+                              lang={lang}
+                              customLabel={isAr ? "جاهز للدفع" : "Ready to Push"}
+                            />
                           )}
                         </td>
                       </tr>
@@ -1393,8 +1551,12 @@ foreach ($ip in $Targets) {
       <CenterModal
         open={creatingUserOpen}
         onClose={() => setCreatingUserOpen(false)}
-        title="إضافة مستخدم جديد في الدومين"
-        subtitle="اختر الوحدة التنظيمية والأجهزة المسموحة من شبكتك مباشرة"
+        title={isAr ? "إضافة مستخدم جديد في الدومين" : "Create New Domain User"}
+        subtitle={
+          isAr
+            ? "اختر الوحدة التنظيمية والأجهزة المسموحة من شبكتك مباشرة"
+            : "Select target OU and restrict allowed workstations from your live LAN"
+        }
         icon={<UserPlus className="w-5 h-5" />}
         size="lg"
         footer={
@@ -1402,14 +1564,14 @@ foreach ($ip in $Targets) {
             <button
               type="button"
               onClick={() => setCreatingUserOpen(false)}
-              className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
             >
-              إلغاء
+              {isAr ? "إلغاء" : "Cancel"}
             </button>
             <button
               type="button"
               onClick={() => {
-                const nameClean = newName.trim() || "هشام محمود";
+                const nameClean = newName.trim() || (isAr ? "هشام محمود" : "Hesham Mahmoud");
                 const samClean = newSam.trim() || "h.mahmoud";
                 const shortOu = newOu.split(",")[0].replace(/^OU=/i, "");
                 const aprId = draftCreateAdUser({
@@ -1419,7 +1581,7 @@ foreach ($ip in $Targets) {
                   ouDn: newOu,
                   ouShort: shortOu,
                   department: newDept,
-                  jobTitle: "موظف",
+                  jobTitle: isAr ? "موظف" : "Staff",
                   enabled: true,
                   isShadowAdmin: false,
                   lastLogonDaysAgo: 0,
@@ -1440,11 +1602,16 @@ foreach ($ip in $Targets) {
                 setNewName("");
                 setNewSam("");
                 setSelectedContainerDn(newOu);
-                showToast(`تم تجهيز إنشاء المستخدم ${nameClean}`, aprId);
+                showToast(
+                  isAr
+                    ? `تم تجهيز إنشاء المستخدم ${nameClean}`
+                    : `Staged user provisioning for ${nameClean}`,
+                  aprId
+                );
               }}
-              className="px-5 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold cursor-pointer"
+              className="px-5 py-2.5 min-h-[40px] rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold cursor-pointer"
             >
-              حفظ وإرسال للتوقيع بالبصمة ←
+              {isAr ? "حفظ وإرسال للتوقيع بالبصمة ←" : "Save & Send for Passkey Sign-Off ->"}
             </button>
           </>
         }
@@ -1452,17 +1619,22 @@ foreach ($ip in $Targets) {
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[var(--text-secondary)]">الاسم الكامل</label>
+              <label className="text-xs font-bold text-[var(--text-secondary)]">
+                {isAr ? "الاسم الكامل" : "Full Name"}
+              </label>
               <input
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="مثال: هشام محمود"
+                placeholder={isAr ? "مثال: هشام محمود" : "e.g. Hesham Mahmoud"}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm outline-none focus:border-[var(--lapis-600)]"
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[var(--text-secondary)]">اسم الدخول (sAMAccountName)</label>
+              <label className="text-xs font-bold text-[var(--text-secondary)]">
+                {isAr ? "اسم الدخول (sAMAccountName)" : "Logon Name (sAMAccountName)"}
+              </label>
               <input
+                dir="ltr"
                 value={newSam}
                 onChange={(e) => setNewSam(e.target.value)}
                 placeholder="h.mahmoud"
@@ -1470,11 +1642,15 @@ foreach ($ip in $Targets) {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[var(--text-secondary)]">الوحدة التنظيمية (OU)</label>
-              <SanadSelect searchable value={newOu} onChange={setNewOu} options={ouSelectOptions} />
+              <label className="text-xs font-bold text-[var(--text-secondary)]">
+                {isAr ? "الوحدة التنظيمية (OU)" : "Organizational Unit (OU)"}
+              </label>
+              <SanadSelect searchable lang={lang} value={newOu} onChange={setNewOu} options={ouSelectOptions} />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[var(--text-secondary)]">القسم</label>
+              <label className="text-xs font-bold text-[var(--text-secondary)]">
+                {isAr ? "القسم" : "Department"}
+              </label>
               <input
                 value={newDept}
                 onChange={(e) => setNewDept(e.target.value)}
@@ -1484,8 +1660,11 @@ foreach ($ip in $Targets) {
           </div>
 
           <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
-            <div className="text-xs font-bold">تقييد أجهزة الموظف (اختر من أجهزة الشبكة)</div>
+            <div className="text-xs font-bold">
+              {isAr ? "تقييد أجهزة الموظف (اختر من أجهزة الشبكة)" : "Restrict Allowed Workstations"}
+            </div>
             <WorkstationPicker
+              lang={lang}
               devices={networkAssets}
               selectedCsv={newWorkstationsCsv}
               onChangeCsv={setNewWorkstationsCsv}
@@ -1499,7 +1678,11 @@ foreach ($ip in $Targets) {
               onChange={(e) => setNewMustChangePwd(e.target.checked)}
               className="accent-[var(--lapis-600)] w-4 h-4"
             />
-            <span>إلزام الموظف بتغيير كلمة المرور عند أول تسجيل دخول</span>
+            <span>
+              {isAr
+                ? "إلزام الموظف بتغيير كلمة المرور عند أول تسجيل دخول"
+                : "Require password change at next logon"}
+            </span>
           </label>
         </div>
       </CenterModal>
@@ -1508,7 +1691,13 @@ foreach ($ip in $Targets) {
       <CenterModal
         open={Boolean(editingUser)}
         onClose={() => setEditingUser(null)}
-        title={editingUser ? `خصائص الحساب: ${editingUser.displayName}` : ""}
+        title={
+          editingUser
+            ? isAr
+              ? `خصائص الحساب: ${editingUser.displayName}`
+              : `Account Properties: ${localizePersonName(lang, editingUser.displayName)}`
+            : ""
+        }
         subtitle={editingUser ? `${editingUser.samAccountName} • ${editingUser.ouDn}` : ""}
         icon={<Settings2 className="w-5 h-5" />}
         size="lg"
@@ -1518,9 +1707,9 @@ foreach ($ip in $Targets) {
               <button
                 type="button"
                 onClick={() => setEditingUser(null)}
-                className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
+                className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
               >
-                إغلاق
+                {isAr ? "إغلاق" : "Close"}
               </button>
               <button
                 type="button"
@@ -1528,14 +1717,21 @@ foreach ($ip in $Targets) {
                   const aprId = draftUpdateAdUserSettings(
                     editingUser.objectGuid,
                     editingUser,
-                    `تحديث بيانات وتقييد أجهزة (${editingUser.allowedWorkstationsCsv}) لـ ${editingUser.samAccountName}`
+                    isAr
+                      ? `تحديث بيانات وتقييد أجهزة (${editingUser.allowedWorkstationsCsv}) لـ ${editingUser.samAccountName}`
+                      : `Update profile & allowed workstations (${editingUser.allowedWorkstationsCsv}) for ${editingUser.samAccountName}`
                   );
                   setEditingUser(null);
-                  showToast(`تم حفظ تعديلات ${editingUser.displayName}`, aprId);
+                  showToast(
+                    isAr
+                      ? `تم حفظ تعديلات ${editingUser.displayName}`
+                      : `Staged updates for ${localizePersonName(lang, editingUser.displayName)}`,
+                    aprId
+                  );
                 }}
-                className="px-5 py-2.5 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
+                className="px-5 py-2.5 min-h-[40px] rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
               >
-                حفظ التعديلات بالبصمة ←
+                {isAr ? "حفظ التعديلات بالبصمة ←" : "Save Changes w/ Passkey ->"}
               </button>
             </>
           )
@@ -1545,9 +1741,9 @@ foreach ($ip in $Targets) {
           <div className="space-y-5">
             <div className="inline-flex p-1 rounded-xl bg-[var(--bg-subtle)] gap-1">
               {[
-                { id: "general" as const, label: "البيانات والـ OU" },
-                { id: "devices" as const, label: "الأجهزة المسموحة" },
-                { id: "security" as const, label: "الأمان" },
+                { id: "general" as const, label: isAr ? "البيانات والـ OU" : "Profile & OU" },
+                { id: "devices" as const, label: isAr ? "الأجهزة المسموحة" : "Allowed PCs" },
+                { id: "security" as const, label: isAr ? "الأمان" : "Security" },
               ].map((mt) => (
                 <button
                   key={mt.id}
@@ -1567,7 +1763,9 @@ foreach ($ip in $Targets) {
             {editModalTab === "general" && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[var(--text-secondary)]">الاسم</label>
+                  <label className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "الاسم" : "Display Name"}
+                  </label>
                   <input
                     value={editingUser.displayName}
                     onChange={(e) => setEditingUser({ ...editingUser, displayName: e.target.value })}
@@ -1575,7 +1773,9 @@ foreach ($ip in $Targets) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[var(--text-secondary)]">القسم</label>
+                  <label className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "القسم" : "Department"}
+                  </label>
                   <input
                     value={editingUser.department}
                     onChange={(e) => setEditingUser({ ...editingUser, department: e.target.value })}
@@ -1583,9 +1783,12 @@ foreach ($ip in $Targets) {
                   />
                 </div>
                 <div className="sm:col-span-2 space-y-1.5">
-                  <label className="text-xs font-bold text-[var(--text-secondary)]">الوحدة التنظيمية (OU)</label>
+                  <label className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "الوحدة التنظيمية (OU)" : "Organizational Unit (OU)"}
+                  </label>
                   <SanadSelect
                     searchable
+                    lang={lang}
                     value={editingUser.ouDn}
                     onChange={(dn) =>
                       setEditingUser({
@@ -1602,6 +1805,7 @@ foreach ($ip in $Targets) {
 
             {editModalTab === "devices" && (
               <WorkstationPicker
+                lang={lang}
                 devices={networkAssets}
                 selectedCsv={editingUser.allowedWorkstationsCsv}
                 onChangeCsv={(csv) => setEditingUser({ ...editingUser, allowedWorkstationsCsv: csv })}
@@ -1611,10 +1815,16 @@ foreach ($ip in $Targets) {
             {editModalTab === "security" && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {[
-                  { key: "enabled" as const, label: "الحساب مفعّل (Enabled)" },
-                  { key: "mustChangePasswordNextLogon" as const, label: "تغيير الباسورد عند الدخول القادم" },
-                  { key: "passwordNeverExpires" as const, label: "الباسورد لا ينتهي" },
-                  { key: "allowRdp" as const, label: "السماح بـ RDP" },
+                  { key: "enabled" as const, label: isAr ? "الحساب مفعّل (Enabled)" : "Account Enabled" },
+                  {
+                    key: "mustChangePasswordNextLogon" as const,
+                    label: isAr ? "تغيير الباسورد عند الدخول القادم" : "Change Password Next Logon",
+                  },
+                  {
+                    key: "passwordNeverExpires" as const,
+                    label: isAr ? "الباسورد لا ينتهي" : "Password Never Expires",
+                  },
+                  { key: "allowRdp" as const, label: isAr ? "السماح بـ RDP" : "Allow Remote Desktop (RDP)" },
                 ].map((opt) => (
                   <label
                     key={opt.key}
@@ -1639,7 +1849,7 @@ foreach ($ip in $Targets) {
       <CenterModal
         open={creatingOuOpen}
         onClose={() => setCreatingOuOpen(false)}
-        title="إنشاء وحدة تنظيمية جديدة (OU)"
+        title={isAr ? "إنشاء وحدة تنظيمية جديدة (OU)" : "Create New Organizational Unit (OU)"}
         icon={<FolderPlus className="w-5 h-5" />}
         size="md"
         footer={
@@ -1647,9 +1857,9 @@ foreach ($ip in $Targets) {
             <button
               type="button"
               onClick={() => setCreatingOuOpen(false)}
-              className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
             >
-              إلغاء
+              {isAr ? "إلغاء" : "Cancel"}
             </button>
             <button
               type="button"
@@ -1664,42 +1874,56 @@ foreach ($ip in $Targets) {
                 setCreatingOuOpen(false);
                 setNewOuName("");
                 setNewOuLabel("");
-                showToast(`تم إنشاء الوحدة OU=${newOuName.trim()}`, aprId);
+                showToast(
+                  isAr ? `تم إنشاء الوحدة OU=${newOuName.trim()}` : `Staged OU=${newOuName.trim()}`,
+                  aprId
+                );
               }}
-              className="px-5 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
+              className="px-5 py-2 min-h-[40px] rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
             >
-              إنشاء الوحدة ←
+              {isAr ? "إنشاء الوحدة ←" : "Create OU ->"}
             </button>
           </>
         }
       >
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-[var(--text-secondary)]">الوحدة الأب (Parent Container)</label>
+            <label className="text-xs font-bold text-[var(--text-secondary)]">
+              {isAr ? "الوحدة الأب (Parent Container)" : "Parent Container"}
+            </label>
             <SanadSelect
+              lang={lang}
               value={newOuParentDn}
               onChange={setNewOuParentDn}
               options={[
-                { value: DOMAIN_ROOT_DN, label: "nile.local (جذر الدومين)" },
+                {
+                  value: DOMAIN_ROOT_DN,
+                  label: isAr ? "nile.local (جذر الدومين)" : "nile.local (Domain Root)",
+                },
                 ...ouSelectOptions,
               ]}
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-[var(--text-secondary)]">اسم الوحدة بالإنجليزية</label>
+            <label className="text-xs font-bold text-[var(--text-secondary)]">
+              {isAr ? "اسم الوحدة بالإنجليزية" : "OU Directory Name"}
+            </label>
             <input
+              dir="ltr"
               value={newOuName}
               onChange={(e) => setNewOuName(e.target.value)}
-              placeholder="مثال: Marketing"
+              placeholder="e.g. Marketing"
               className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm font-mono-tech outline-none"
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-[var(--text-secondary)]">الوصف العربي</label>
+            <label className="text-xs font-bold text-[var(--text-secondary)]">
+              {isAr ? "الوصف" : "Description"}
+            </label>
             <input
               value={newOuLabel}
               onChange={(e) => setNewOuLabel(e.target.value)}
-              placeholder="مثال: قسم التسويق"
+              placeholder={isAr ? "مثال: قسم التسويق" : "e.g. Marketing Department"}
               className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm outline-none"
             />
           </div>
@@ -1710,7 +1934,7 @@ foreach ($ip in $Targets) {
       <CenterModal
         open={linkGpoModalOpen}
         onClose={() => setLinkGpoModalOpen(false)}
-        title="ربط سياسة GPO بالوحدة المختارة"
+        title={isAr ? "ربط سياسة GPO بالوحدة المختارة" : "Link GPO to Selected OU"}
         subtitle={selectedContainerDn}
         icon={<Shield className="w-5 h-5" />}
         size="md"
@@ -1719,9 +1943,9 @@ foreach ($ip in $Targets) {
             <button
               type="button"
               onClick={() => setLinkGpoModalOpen(false)}
-              className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
             >
-              إلغاء
+              {isAr ? "إلغاء" : "Cancel"}
             </button>
             <button
               type="button"
@@ -1729,24 +1953,30 @@ foreach ($ip in $Targets) {
                 const aprId = draftLinkGpoToOu(selectedGpoToLink, selectedContainerDn);
                 setLinkGpoModalOpen(false);
                 setObjectFilter("gpos");
-                showToast("تم ربط السياسة بالوحدة التنظيمية ✓", aprId);
+                showToast(
+                  isAr ? "تم ربط السياسة بالوحدة التنظيمية ✓" : "Staged GPO link to container ✓",
+                  aprId
+                );
               }}
-              className="px-5 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
+              className="px-5 py-2 min-h-[40px] rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
             >
-              ربط السياسة ←
+              {isAr ? "ربط السياسة ←" : "Link Policy ->"}
             </button>
           </>
         }
       >
         <div className="space-y-2">
-          <label className="text-xs font-bold text-[var(--text-secondary)]">اختر السياسة</label>
+          <label className="text-xs font-bold text-[var(--text-secondary)]">
+            {isAr ? "اختر السياسة" : "Select Policy"}
+          </label>
           <SanadSelect
+            lang={lang}
             value={selectedGpoToLink}
             onChange={setSelectedGpoToLink}
             options={gpos.map((g) => ({
               value: g.id,
               label: g.name,
-              sublabel: g.statusLabelAr,
+              sublabel: localizeText(lang, g.statusLabelAr),
             }))}
           />
         </div>
@@ -1756,7 +1986,7 @@ foreach ($ip in $Targets) {
       <CenterModal
         open={creatingGroupOpen}
         onClose={() => setCreatingGroupOpen(false)}
-        title="إنشاء مجموعة صلاحيات جديدة"
+        title={isAr ? "إنشاء مجموعة صلاحيات جديدة" : "Create Security Group"}
         icon={<UserCheck className="w-5 h-5" />}
         size="md"
         footer={
@@ -1764,9 +1994,9 @@ foreach ($ip in $Targets) {
             <button
               type="button"
               onClick={() => setCreatingGroupOpen(false)}
-              className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
+              className="px-4 py-2 min-h-[40px] rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
             >
-              إلغاء
+              {isAr ? "إلغاء" : "Cancel"}
             </button>
             <button
               type="button"
@@ -1780,40 +2010,46 @@ foreach ($ip in $Targets) {
                   category: "Security",
                   isPrivileged: false,
                   members: [],
-                  description: newGroupDesc.trim() || "مجموعة صلاحيات",
+                  description: newGroupDesc.trim() || (isAr ? "مجموعة صلاحيات" : "Security group"),
                 });
                 setActiveGroupName(newGroupName.trim());
                 setCreatingGroupOpen(false);
                 setNewGroupName("");
                 setNewGroupLabelAr("");
                 setNewGroupDesc("");
-                showToast(`تم إنشاء المجموعة ${newGroupName.trim()}`, aprId);
+                showToast(
+                  isAr
+                    ? `تم إنشاء المجموعة ${newGroupName.trim()}`
+                    : `Staged security group ${newGroupName.trim()}`,
+                  aprId
+                );
               }}
-              className="px-5 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
+              className="px-5 py-2 min-h-[40px] rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
             >
-              إنشاء المجموعة ←
+              {isAr ? "إنشاء المجموعة ←" : "Create Group ->"}
             </button>
           </>
         }
       >
         <div className="space-y-4">
           <input
+            dir="ltr"
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
-            placeholder="اسم المجموعة (مثال: Procurement-RW)"
+            placeholder={isAr ? "اسم المجموعة (مثال: Procurement-RW)" : "Group Name (e.g. Procurement-RW)"}
             className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm font-mono-tech outline-none"
           />
           <input
             value={newGroupLabelAr}
             onChange={(e) => setNewGroupLabelAr(e.target.value)}
-            placeholder="الاسم التوضيحي بالعربي"
+            placeholder={isAr ? "الاسم التوضيحي بالعربي" : "Friendly Display Label"}
             className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm outline-none"
           />
-          <SanadSelect value={newGroupOu} onChange={setNewGroupOu} options={ouSelectOptions} />
+          <SanadSelect lang={lang} value={newGroupOu} onChange={setNewGroupOu} options={ouSelectOptions} />
           <input
             value={newGroupDesc}
             onChange={(e) => setNewGroupDesc(e.target.value)}
-            placeholder="الوصف المختصر"
+            placeholder={isAr ? "الوصف المختصر" : "Short Description"}
             className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm outline-none"
           />
         </div>
@@ -1824,7 +2060,7 @@ foreach ($ip in $Targets) {
 
 export default function ActiveDirectoryPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-xs text-[var(--text-muted)]">جاري التحميل…</div>}>
+    <Suspense fallback={<div className="p-8 text-xs text-[var(--text-muted)]">Loading…</div>}>
       <ActiveDirectoryWorkspaceInner />
     </Suspense>
   );

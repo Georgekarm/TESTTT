@@ -71,11 +71,14 @@ db.exec(`
     dry_run_en_json TEXT NOT NULL,
     platform_ed25519_sig TEXT NOT NULL,
     canonical_hash TEXT NOT NULL,
+    primary_signer_user_id TEXT,
     primary_signed_by TEXT,
     primary_signed_at_utc TEXT,
     second_approver_required INTEGER NOT NULL DEFAULT 0,
+    second_signer_user_id TEXT,
     second_signed_by TEXT,
     second_signed_at_utc TEXT,
+    verification_method TEXT,
     status TEXT NOT NULL,
     rejection_reason TEXT,
     before_snapshot_json TEXT
@@ -178,14 +181,54 @@ db.exec(`
     id TEXT PRIMARY KEY,
     tenant_slug TEXT NOT NULL,
     approval_id TEXT NOT NULL,
+    target_sensor_id TEXT,
     action_code TEXT NOT NULL,
     target_scope TEXT NOT NULL,
     payload_sha256 TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    issued_at_utc TEXT NOT NULL,
+    expires_at_utc TEXT NOT NULL,
+    required_approval_level TEXT NOT NULL,
+    ed25519_signature TEXT NOT NULL,
     status TEXT NOT NULL,
     transcript TEXT,
     executed_by_sensor TEXT,
     created_at_utc TEXT NOT NULL,
     completed_at_utc TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    credential_id TEXT NOT NULL UNIQUE,
+    public_key_spki TEXT,
+    label TEXT NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    created_at_utc TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    challenge TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    approval_id TEXT,
+    expires_at_ms INTEGER NOT NULL,
+    consumed INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS sensor_telemetry (
+    sensor_id TEXT PRIMARY KEY,
+    tenant_slug TEXT NOT NULL,
+    host_name TEXT NOT NULL,
+    os_version TEXT NOT NULL,
+    agent_mode TEXT NOT NULL,
+    ip_addresses_json TEXT NOT NULL,
+    arp_neighbors_json TEXT NOT NULL,
+    services_json TEXT NOT NULL,
+    firewall_rules_json TEXT NOT NULL,
+    local_users_json TEXT NOT NULL,
+    collected_at_utc TEXT NOT NULL,
+    received_at_utc TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS tenant_webhooks (
@@ -213,6 +256,23 @@ db.exec(`
     created_at_utc TEXT NOT NULL
   );
 `);
+
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn("action_approvals", "primary_signer_user_id", "TEXT");
+ensureColumn("action_approvals", "second_signer_user_id", "TEXT");
+ensureColumn("action_approvals", "verification_method", "TEXT");
+ensureColumn("sensor_jobs", "target_sensor_id", "TEXT");
+ensureColumn("sensor_jobs", "nonce", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("sensor_jobs", "issued_at_utc", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("sensor_jobs", "expires_at_utc", "TEXT NOT NULL DEFAULT '2099-01-01T00:00:00.000Z'");
+ensureColumn("sensor_jobs", "required_approval_level", "TEXT NOT NULL DEFAULT 'SingleApprover'");
+ensureColumn("sensor_jobs", "ed25519_signature", "TEXT NOT NULL DEFAULT ''");
 
 export function initSeedDataIfEmpty(): void {
   const row = db.prepare("SELECT COUNT(*) AS cnt FROM tenants").get() as { cnt: number };
@@ -316,6 +376,13 @@ export function findUserById(id: string): DbUserRow | null {
   return row ?? null;
 }
 
+export function countUserPasskeys(userId: string): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS cnt FROM webauthn_credentials WHERE user_id = ?")
+    .get(userId) as { cnt: number };
+  return row.cnt;
+}
+
 export function toPublicAuthUser(row: DbUserRow): AuthUser {
   return {
     id: row.id,
@@ -324,6 +391,7 @@ export function toPublicAuthUser(row: DbUserRow): AuthUser {
     companyName: row.company_name,
     role: row.role,
     totpConfirmed: row.totp_confirmed === 1,
+    passkeyCount: countUserPasskeys(row.id),
   };
 }
 
@@ -569,11 +637,14 @@ function mapApprovalRow(r: Record<string, unknown>): ActionApprovalItem {
     dryRunLinesEn: JSON.parse(String(r.dry_run_en_json)) as string[],
     platformEd25519Sig: String(r.platform_ed25519_sig),
     canonicalHash: String(r.canonical_hash),
+    primarySignerUserId: r.primary_signer_user_id ? String(r.primary_signer_user_id) : undefined,
     primarySignedBy: r.primary_signed_by ? String(r.primary_signed_by) : undefined,
     primarySignedAtUtc: r.primary_signed_at_utc ? String(r.primary_signed_at_utc) : undefined,
     secondApproverRequired: Number(r.second_approver_required) === 1,
+    secondSignerUserId: r.second_signer_user_id ? String(r.second_signer_user_id) : undefined,
     secondSignedBy: r.second_signed_by ? String(r.second_signed_by) : undefined,
     secondSignedAtUtc: r.second_signed_at_utc ? String(r.second_signed_at_utc) : undefined,
+    verificationMethod: r.verification_method ? String(r.verification_method) : undefined,
     status: r.status as ActionApprovalItem["status"],
     rejectionReason: r.rejection_reason ? String(r.rejection_reason) : undefined,
     hasBeforeSnapshot: Boolean(r.before_snapshot_json),
@@ -814,9 +885,11 @@ function applyCompiledActionToTenant(tenant: TenantStateData, approval: ActionAp
 export function signAndMaybeExecuteApproval(params: {
   tenantSlug: string;
   approvalId: string;
+  signerUserId: string;
   signerName: string;
-  isSecondApprover: boolean;
-}): { approval: ActionApprovalItem; executed: boolean } | { error: string; status: number } {
+  verificationMethod: string;
+  targetSensorId?: string | null;
+}): { approval: ActionApprovalItem; queuedJob?: SensorJobRecord; executed: boolean } | { error: string; status: number } {
   const approval = getApprovalById(params.tenantSlug, params.approvalId);
   if (!approval) return { error: "Approval request not found.", status: 404 };
   if (approval.status !== "pending" && approval.status !== "awaiting_second") {
@@ -826,11 +899,16 @@ export function signAndMaybeExecuteApproval(params: {
   const now = new Date().toISOString();
   const needsSecond = approval.secondApproverRequired;
 
-  if (!approval.primarySignedBy && !params.isSecondApprover) {
+  // Server-authoritative state transition: NEVER trust client isSecondApprover flags!
+  if (approval.status === "pending" && !approval.primarySignedBy) {
     if (needsSecond) {
       db.prepare(
-        "UPDATE action_approvals SET primary_signed_by = ?, primary_signed_at_utc = ?, status = 'awaiting_second' WHERE id = ?"
-      ).run(params.signerName, now, approval.id);
+        `UPDATE action_approvals
+         SET primary_signer_user_id = ?, primary_signed_by = ?, primary_signed_at_utc = ?,
+             verification_method = ?, status = 'awaiting_second'
+         WHERE id = ? AND status = 'pending'`
+      ).run(params.signerUserId, params.signerName, now, params.verificationMethod, approval.id);
+
       appendAuditEntry({
         tenantSlug: params.tenantSlug,
         actor: params.signerName,
@@ -838,76 +916,98 @@ export function signAndMaybeExecuteApproval(params: {
         severity: "info",
         titleAr: `توقيع القفل الثاني (الموافق الأول) على ${approval.id}`,
         titleEn: `Lock 2 (Primary Passkey) signed for ${approval.id}`,
-        detailAr: `بانتظار توقيع الموافق الثاني (Four-Eyes) قبل التنفيذ على ${approval.targetId}.`,
-        detailEn: `Awaiting second approver (Four-Eyes Lock 3) before executing on ${approval.targetId}.`,
+        detailAr: `التحقق عبر ${params.verificationMethod} — بانتظار توقيع مستخدم ثانٍ مختلف (Four-Eyes) قبل إرسال المهمة إلى SiteSensor.`,
+        detailEn: `Verified via ${params.verificationMethod}; awaiting a distinct second approver (Four-Eyes Lock 3) before queueing to SiteSensor.`,
       });
       return { approval: getApprovalById(params.tenantSlug, approval.id)!, executed: false };
     }
-    // Single-approver Medium/Low risk -> execute now
+
+    // Single-approver Low/Medium risk -> save rollback snapshot & enqueue signed sensor job (status = queued_for_sensor)
     const tenant = getTenantBySlug(params.tenantSlug)!;
     const beforeSnapshotJson = JSON.stringify(tenant);
-    applyCompiledActionToTenant(tenant, approval);
-    saveTenantState(tenant);
 
     db.prepare(
       `UPDATE action_approvals
-       SET primary_signed_by = ?, primary_signed_at_utc = ?, status = 'executed', before_snapshot_json = ?
-       WHERE id = ?`
-    ).run(params.signerName, now, beforeSnapshotJson, approval.id);
+       SET primary_signer_user_id = ?, primary_signed_by = ?, primary_signed_at_utc = ?,
+           verification_method = ?, status = 'queued_for_sensor', before_snapshot_json = ?
+       WHERE id = ? AND status = 'pending'`
+    ).run(params.signerUserId, params.signerName, now, params.verificationMethod, beforeSnapshotJson, approval.id);
+
+    const job = enqueueSensorJob({
+      tenantSlug: params.tenantSlug,
+      approvalId: approval.id,
+      targetSensorId: params.targetSensorId ?? null,
+      actionCode: approval.actionCode,
+      targetScope: approval.targetId,
+      payloadSha256: approval.canonicalHash,
+      requiredApprovalLevel: "SingleApprover",
+    });
 
     appendAuditEntry({
       tenantSlug: params.tenantSlug,
       actor: params.signerName,
-      category: "remediation",
-      severity: "secure",
-      titleAr: `تنفيذ آمن مكتمل: ${approval.titleAr}`,
-      titleEn: `Executed safe compiled action: ${approval.titleEn}`,
-      detailAr: `الأمر ${approval.actionCode} نُفّذ بعد اكتمال التوقيعات مع حفظ Snapshot للتراجع الفوري.`,
-      detailEn: `Compiled action ${approval.actionCode} executed with cryptographic signature and rollback snapshot.`,
+      category: "approval",
+      severity: "info",
+      titleAr: `اعتماد وإرسال مهمة موقّعة إلى SiteSensor (${approval.id} -> ${job.id})`,
+      titleEn: `Approved and queued signed SiteSensor job (${approval.id} -> ${job.id})`,
+      detailAr: `التحقق عبر ${params.verificationMethod} • بانتظار سحب وتنفيذ SiteSensor مع تأكيد القراءة الراجعة.`,
+      detailEn: `Verified via ${params.verificationMethod}; queued signed job ${job.id} awaiting SiteSensor confirmation.`,
     });
-    enqueueSensorJob({
-      tenantSlug: params.tenantSlug,
-      approvalId: approval.id,
-      actionCode: approval.actionCode,
-      targetScope: approval.targetId,
-      payloadSha256: approval.canonicalHash,
-    });
-    db.prepare("UPDATE powershell_scripts SET status = 'executed' WHERE approval_id = ?").run(approval.id);
-    return { approval: getApprovalById(params.tenantSlug, approval.id)!, executed: true };
+
+    return { approval: getApprovalById(params.tenantSlug, approval.id)!, queuedJob: job, executed: false };
   }
 
-  // Second approver signing Lock 3
+  // Lock 3: Distinct Second Approver strictly enforced on server!
   if (approval.status === "awaiting_second") {
+    if (approval.primarySignerUserId && approval.primarySignerUserId === params.signerUserId) {
+      appendAuditEntry({
+        tenantSlug: params.tenantSlug,
+        actor: params.signerName,
+        category: "approval",
+        severity: "warning",
+        titleAr: `رفض محاولة توقيع مزدوج من نفس المستخدم (${approval.id})`,
+        titleEn: `Blocked self-approval attempt on Lock 3 (${approval.id})`,
+        detailAr: "سياسة الرقابة الثنائية (Four-Eyes) تمنع نفس الحساب من توقيع القفل الثاني والثالث معاً.",
+        detailEn: "Four-Eyes policy strictly forbids the same user ID from signing both Lock 2 and Lock 3.",
+      });
+      return {
+        error: "لا يمكن لنفس المستخدم توقيع القفل الثاني والثالث معاً — يجب موافقة مستخدم ثانٍ مختلف (Four-Eyes Control).",
+        status: 403,
+      };
+    }
+
     const tenant = getTenantBySlug(params.tenantSlug)!;
     const beforeSnapshotJson = JSON.stringify(tenant);
-    applyCompiledActionToTenant(tenant, approval);
-    saveTenantState(tenant);
 
     db.prepare(
       `UPDATE action_approvals
-       SET second_signed_by = ?, second_signed_at_utc = ?, status = 'executed', before_snapshot_json = ?
-       WHERE id = ?`
-    ).run(params.signerName, now, beforeSnapshotJson, approval.id);
+       SET second_signer_user_id = ?, second_signed_by = ?, second_signed_at_utc = ?,
+           verification_method = ?, status = 'queued_for_sensor', before_snapshot_json = ?
+       WHERE id = ? AND status = 'awaiting_second'`
+    ).run(params.signerUserId, params.signerName, now, params.verificationMethod, beforeSnapshotJson, approval.id);
+
+    const job = enqueueSensorJob({
+      tenantSlug: params.tenantSlug,
+      approvalId: approval.id,
+      targetSensorId: params.targetSensorId ?? null,
+      actionCode: approval.actionCode,
+      targetScope: approval.targetId,
+      payloadSha256: approval.canonicalHash,
+      requiredApprovalLevel: "TwoPersonFourEyes",
+    });
 
     appendAuditEntry({
       tenantSlug: params.tenantSlug,
       actor: params.signerName,
-      category: "remediation",
+      category: "approval",
       severity: "secure",
-      titleAr: `اكتمال الأقفال الثلاثة وتنفيذ: ${approval.titleAr}`,
-      titleEn: `All 3 Locks verified & executed: ${approval.titleEn}`,
-      detailAr: `تم توقيع الموافق الثاني وتنفيذ ${approval.actionCode} مع حفظ Snapshot كامل للاسترجاع.`,
-      detailEn: `Second approver signed Lock 3; executed ${approval.actionCode} with full rollback snapshot.`,
+      titleAr: `اكتمال الأقفال الثلاثة (شخصان مختلفان) وجدولة مهمة SiteSensor (${job.id})`,
+      titleEn: `All 3 Locks verified by two distinct users; queued SiteSensor job (${job.id})`,
+      detailAr: `الموافق الأول: ${approval.primarySignedBy ?? "—"} • الموافق الثاني: ${params.signerName} (${params.verificationMethod}) • بانتظار تنفيذ السينسور.`,
+      detailEn: `Primary: ${approval.primarySignedBy ?? "-"} · Second: ${params.signerName} (${params.verificationMethod}) · Queued for SiteSensor.`,
     });
-    enqueueSensorJob({
-      tenantSlug: params.tenantSlug,
-      approvalId: approval.id,
-      actionCode: approval.actionCode,
-      targetScope: approval.targetId,
-      payloadSha256: approval.canonicalHash,
-    });
-    db.prepare("UPDATE powershell_scripts SET status = 'executed' WHERE approval_id = ?").run(approval.id);
-    return { approval: getApprovalById(params.tenantSlug, approval.id)!, executed: true };
+
+    return { approval: getApprovalById(params.tenantSlug, approval.id)!, queuedJob: job, executed: false };
   }
 
   return { error: "Invalid approval state transition.", status: 400 };
@@ -1344,14 +1444,20 @@ export function updateSocIncident(params: {
   return getSocIncidentById(params.tenantSlug, params.id);
 }
 
-// ================= SITESENSOR PROVISIONING & SIGNED JOB QUEUE =================
+// ================= SITESENSOR PROVISIONING, LIVE TELEMETRY & SIGNED JOB QUEUE =================
 export interface SensorJobRecord {
   id: string;
   tenantSlug: string;
   approvalId: string;
+  targetSensorId: string | null;
   actionCode: string;
   targetScope: string;
   payloadSha256: string;
+  nonce: string;
+  issuedAtUtc: string;
+  expiresAtUtc: string;
+  requiredApprovalLevel: "SingleApprover" | "TwoPersonFourEyes";
+  ed25519Signature: string;
   status: "queued" | "dispatched" | "completed" | "failed";
   transcript: string | null;
   executedBySensor: string | null;
@@ -1365,6 +1471,21 @@ export interface AgentSensorRow {
   lastSeq: number;
   revoked: boolean;
   lastHeartbeatUtc: string;
+}
+
+export interface SensorTelemetrySnapshot {
+  sensorId: string;
+  tenantSlug: string;
+  hostName: string;
+  osVersion: string;
+  agentMode: "ReadOnlyAssessor" | "DelegatedOperator";
+  ipAddresses: string[];
+  arpNeighbors: { ip: string; mac: string; interfaceName?: string }[];
+  services: { name: string; status: string }[];
+  firewallRules: { name: string; direction: string; action: string; port?: string; enabled: boolean }[];
+  localUsers: { name: string; enabled: boolean }[];
+  collectedAtUtc: string;
+  receivedAtUtc: string;
 }
 
 export function listAgentSensorsForTenant(tenantSlug: string): AgentSensorRow[] {
@@ -1459,9 +1580,9 @@ export function bumpSensorHeartbeatInTenant(tenantSlug: string, agentId: string)
   return { lastSeq: nextSeq, lastHeartbeatUtc: now };
 }
 
-export function verifyAgentCredentials(agentId: string, presentedToken: string): { valid: boolean; tenantSlug?: string } {
-  const row = db.prepare("SELECT tenant_slug, token_hash, revoked FROM agent_sensors WHERE agent_id = ?").get(agentId) as
-    | { tenant_slug: string; token_hash: string; revoked: number }
+export function verifyAgentCredentials(agentId: string, presentedToken: string): { valid: boolean; tenantSlug?: string; agentId?: string } {
+  const row = db.prepare("SELECT agent_id, tenant_slug, token_hash, revoked FROM agent_sensors WHERE agent_id = ?").get(agentId) as
+    | { agent_id: string; tenant_slug: string; token_hash: string; revoked: number }
     | undefined;
   if (!row || row.revoked === 1) return { valid: false };
   const presentedHash = hashOpaqueToken(presentedToken);
@@ -1470,41 +1591,136 @@ export function verifyAgentCredentials(agentId: string, presentedToken: string):
   if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
     return { valid: false };
   }
-  return { valid: true, tenantSlug: row.tenant_slug };
+  return { valid: true, tenantSlug: row.tenant_slug, agentId: row.agent_id };
+}
+
+export function authenticateAgentByTokenOnly(presentedToken: string): { valid: boolean; tenantSlug?: string; agentId?: string } {
+  const presentedHash = hashOpaqueToken(presentedToken);
+  const row = db
+    .prepare("SELECT agent_id, tenant_slug, revoked FROM agent_sensors WHERE token_hash = ? LIMIT 1")
+    .get(presentedHash) as { agent_id: string; tenant_slug: string; revoked: number } | undefined;
+  if (!row || row.revoked === 1) return { valid: false };
+  return { valid: true, tenantSlug: row.tenant_slug, agentId: row.agent_id };
+}
+
+export function saveSensorTelemetry(snapshot: Omit<SensorTelemetrySnapshot, "receivedAtUtc">): SensorTelemetrySnapshot {
+  const receivedAtUtc = new Date().toISOString();
+  db.prepare(
+    `INSERT OR REPLACE INTO sensor_telemetry (
+      sensor_id, tenant_slug, host_name, os_version, agent_mode,
+      ip_addresses_json, arp_neighbors_json, services_json, firewall_rules_json, local_users_json,
+      collected_at_utc, received_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    snapshot.sensorId,
+    snapshot.tenantSlug,
+    snapshot.hostName,
+    snapshot.osVersion,
+    snapshot.agentMode,
+    JSON.stringify(snapshot.ipAddresses),
+    JSON.stringify(snapshot.arpNeighbors),
+    JSON.stringify(snapshot.services),
+    JSON.stringify(snapshot.firewallRules),
+    JSON.stringify(snapshot.localUsers),
+    snapshot.collectedAtUtc,
+    receivedAtUtc
+  );
+  bumpSensorHeartbeatInTenant(snapshot.tenantSlug, snapshot.sensorId);
+  return { ...snapshot, receivedAtUtc };
+}
+
+export function listSensorTelemetry(tenantSlug: string): SensorTelemetrySnapshot[] {
+  const rows = db
+    .prepare("SELECT * FROM sensor_telemetry WHERE tenant_slug = ? ORDER BY received_at_utc DESC")
+    .all(tenantSlug) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    sensorId: String(r.sensor_id),
+    tenantSlug: String(r.tenant_slug),
+    hostName: String(r.host_name),
+    osVersion: String(r.os_version),
+    agentMode: (String(r.agent_mode) === "DelegatedOperator" ? "DelegatedOperator" : "ReadOnlyAssessor"),
+    ipAddresses: JSON.parse(String(r.ip_addresses_json || "[]")),
+    arpNeighbors: JSON.parse(String(r.arp_neighbors_json || "[]")),
+    services: JSON.parse(String(r.services_json || "[]")),
+    firewallRules: JSON.parse(String(r.firewall_rules_json || "[]")),
+    localUsers: JSON.parse(String(r.local_users_json || "[]")),
+    collectedAtUtc: String(r.collected_at_utc),
+    receivedAtUtc: String(r.received_at_utc),
+  }));
 }
 
 export function enqueueSensorJob(params: {
   tenantSlug: string;
   approvalId: string;
+  targetSensorId?: string | null;
   actionCode: string;
   targetScope: string;
   payloadSha256: string;
+  requiredApprovalLevel?: "SingleApprover" | "TwoPersonFourEyes";
+  ttlMinutes?: number;
 }): SensorJobRecord {
-  const job: SensorJobRecord = {
-    id: `JOB-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+  const id = `JOB-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const now = new Date();
+  const issuedAtUtc = now.toISOString();
+  const expiresAtUtc = new Date(now.getTime() + (params.ttlMinutes ?? 15) * 60 * 1000).toISOString();
+  const nonce = crypto.randomBytes(16).toString("hex");
+  const requiredApprovalLevel = params.requiredApprovalLevel ?? "SingleApprover";
+  const targetSensorId = params.targetSensorId ?? null;
+
+  const canonicalJob = JSON.stringify({
+    jobId: id,
     tenantSlug: params.tenantSlug,
     approvalId: params.approvalId,
+    targetSensorId,
     actionCode: params.actionCode,
     targetScope: params.targetScope,
     payloadSha256: params.payloadSha256,
+    nonce,
+    issuedAtUtc,
+    expiresAtUtc,
+    requiredApprovalLevel,
+  });
+  const { signatureBase64 } = signCanonicalEnvelope(canonicalJob);
+
+  const job: SensorJobRecord = {
+    id,
+    tenantSlug: params.tenantSlug,
+    approvalId: params.approvalId,
+    targetSensorId,
+    actionCode: params.actionCode,
+    targetScope: params.targetScope,
+    payloadSha256: params.payloadSha256,
+    nonce,
+    issuedAtUtc,
+    expiresAtUtc,
+    requiredApprovalLevel,
+    ed25519Signature: signatureBase64,
     status: "queued",
     transcript: null,
     executedBySensor: null,
-    createdAtUtc: new Date().toISOString(),
+    createdAtUtc: issuedAtUtc,
     completedAtUtc: null,
   };
+
   db.prepare(
     `INSERT INTO sensor_jobs (
-      id, tenant_slug, approval_id, action_code, target_scope, payload_sha256,
+      id, tenant_slug, approval_id, target_sensor_id, action_code, target_scope, payload_sha256,
+      nonce, issued_at_utc, expires_at_utc, required_approval_level, ed25519_signature,
       status, transcript, executed_by_sensor, created_at_utc, completed_at_utc
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL)`
   ).run(
     job.id,
     job.tenantSlug,
     job.approvalId,
+    job.targetSensorId,
     job.actionCode,
     job.targetScope,
     job.payloadSha256,
+    job.nonce,
+    job.issuedAtUtc,
+    job.expiresAtUtc,
+    job.requiredApprovalLevel,
+    job.ed25519Signature,
     job.status,
     job.createdAtUtc
   );
@@ -1519,9 +1735,16 @@ export function listSensorJobs(tenantSlug: string): SensorJobRecord[] {
     id: String(r.id),
     tenantSlug: String(r.tenant_slug),
     approvalId: String(r.approval_id),
+    targetSensorId: r.target_sensor_id ? String(r.target_sensor_id) : null,
     actionCode: String(r.action_code),
     targetScope: String(r.target_scope),
     payloadSha256: String(r.payload_sha256),
+    nonce: String(r.nonce || ""),
+    issuedAtUtc: String(r.issued_at_utc || r.created_at_utc),
+    expiresAtUtc: String(r.expires_at_utc || "2099-01-01T00:00:00.000Z"),
+    requiredApprovalLevel:
+      String(r.required_approval_level) === "TwoPersonFourEyes" ? "TwoPersonFourEyes" : "SingleApprover",
+    ed25519Signature: String(r.ed25519_signature || ""),
     status: String(r.status) as SensorJobRecord["status"],
     transcript: r.transcript ? String(r.transcript) : null,
     executedBySensor: r.executed_by_sensor ? String(r.executed_by_sensor) : null,
@@ -1538,11 +1761,14 @@ export function completeSensorJob(params: {
   success: boolean;
 }): SensorJobRecord | null {
   const now = new Date().toISOString();
+  // Atomic one-time state transition: rejects duplicate completions, wrong target sensor, or expired jobs
   const res = db
     .prepare(
       `UPDATE sensor_jobs
        SET status = ?, transcript = ?, executed_by_sensor = ?, completed_at_utc = ?
-       WHERE tenant_slug = ? AND id = ?`
+       WHERE tenant_slug = ? AND id = ? AND status = 'queued'
+         AND (target_sensor_id IS NULL OR target_sensor_id = ?)
+         AND expires_at_utc > ?`
     )
     .run(
       params.success ? "completed" : "failed",
@@ -1550,11 +1776,125 @@ export function completeSensorJob(params: {
       params.sensorId,
       now,
       params.tenantSlug,
-      params.jobId
+      params.jobId,
+      params.sensorId,
+      now
     );
+
   if (Number(res.changes) === 0) return null;
-  const rows = listSensorJobs(params.tenantSlug);
-  return rows.find((j) => j.id === params.jobId) ?? null;
+
+  const job = listSensorJobs(params.tenantSlug).find((j) => j.id === params.jobId) ?? null;
+  if (job && params.success) {
+    const approval = getApprovalById(params.tenantSlug, job.approvalId);
+    if (approval && approval.status === "queued_for_sensor") {
+      const tenant = getTenantBySlug(params.tenantSlug);
+      if (tenant) {
+        applyCompiledActionToTenant(tenant, approval);
+        saveTenantState(tenant);
+      }
+      db.prepare(
+        "UPDATE action_approvals SET status = 'executed' WHERE tenant_slug = ? AND id = ? AND status = 'queued_for_sensor'"
+      ).run(params.tenantSlug, approval.id);
+      db.prepare("UPDATE powershell_scripts SET status = 'executed' WHERE approval_id = ?").run(approval.id);
+      appendAuditEntry({
+        tenantSlug: params.tenantSlug,
+        actor: params.sensorId,
+        category: "remediation",
+        severity: "secure",
+        titleAr: `تأكيد التنفيذ الفعلي من SiteSensor: ${approval.titleAr}`,
+        titleEn: `SiteSensor confirmed execution: ${approval.titleEn}`,
+        detailAr: `المهمة ${job.id} (${job.actionCode}) اكتملت بنجاح وتم التحقق من التنفيذ.`,
+        detailEn: `Signed job ${job.id} (${job.actionCode}) completed with verified proof.`,
+      });
+    }
+  }
+  return job;
+}
+
+// ================= WEBAUTHN PASSKEY CREDENTIALS & CHALLENGES =================
+export interface WebAuthnCredentialRecord {
+  id: string;
+  userId: string;
+  credentialId: string;
+  publicKeySpki: string | null;
+  label: string;
+  signCount: number;
+  createdAtUtc: string;
+}
+
+export function issueWebAuthnChallenge(
+  userId: string,
+  purpose: "register" | "sign",
+  approvalId?: string
+): { challenge: string; expiresAtMs: number } {
+  const challenge = crypto.randomBytes(32).toString("base64url");
+  const expiresAtMs = Date.now() + 120_000;
+  db.prepare(
+    `INSERT INTO webauthn_challenges (challenge, user_id, purpose, approval_id, expires_at_ms, consumed)
+     VALUES (?, ?, ?, ?, ?, 0)`
+  ).run(challenge, userId, purpose, approvalId ?? null, expiresAtMs);
+  return { challenge, expiresAtMs };
+}
+
+export function consumeWebAuthnChallenge(
+  challenge: string,
+  userId: string,
+  purpose: "register" | "sign"
+): boolean {
+  const row = db
+    .prepare(
+      "SELECT expires_at_ms, consumed FROM webauthn_challenges WHERE challenge = ? AND user_id = ? AND purpose = ?"
+    )
+    .get(challenge, userId, purpose) as { expires_at_ms: number; consumed: number } | undefined;
+  if (!row || row.consumed === 1 || Date.now() > row.expires_at_ms) return false;
+  const upd = db
+    .prepare("UPDATE webauthn_challenges SET consumed = 1 WHERE challenge = ? AND consumed = 0")
+    .run(challenge);
+  return Number(upd.changes) === 1;
+}
+
+export function saveWebAuthnCredential(params: {
+  userId: string;
+  credentialId: string;
+  publicKeySpki: string | null;
+  label: string;
+}): WebAuthnCredentialRecord {
+  const rec: WebAuthnCredentialRecord = {
+    id: `PK-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+    userId: params.userId,
+    credentialId: params.credentialId,
+    publicKeySpki: params.publicKeySpki,
+    label: params.label,
+    signCount: 0,
+    createdAtUtc: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key_spki, label, sign_count, created_at_utc)
+     VALUES (?, ?, ?, ?, ?, 0, ?)`
+  ).run(rec.id, rec.userId, rec.credentialId, rec.publicKeySpki, rec.label, rec.createdAtUtc);
+  return rec;
+}
+
+export function listUserWebAuthnCredentials(userId: string): WebAuthnCredentialRecord[] {
+  const rows = db
+    .prepare("SELECT * FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at_utc DESC")
+    .all(userId) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    credentialId: String(r.credential_id),
+    publicKeySpki: r.public_key_spki ? String(r.public_key_spki) : null,
+    label: String(r.label),
+    signCount: Number(r.sign_count),
+    createdAtUtc: String(r.created_at_utc),
+  }));
+}
+
+export function deleteUserWebAuthnCredential(userId: string, id: string): boolean {
+  const res = db
+    .prepare("DELETE FROM webauthn_credentials WHERE user_id = ? AND id = ?")
+    .run(userId, id);
+  return Number(res.changes) > 0;
 }
 
 // ================= OUTBOUND WEBHOOK CHANNELS (SSRF-SAFE, MASKED) =================

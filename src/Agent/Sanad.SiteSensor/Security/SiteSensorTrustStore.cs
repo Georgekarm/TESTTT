@@ -5,6 +5,12 @@ using Sanad.Contracts.Agent;
 
 namespace Sanad.SiteSensor.Security;
 
+public enum SiteSensorOperatingMode
+{
+    ReadOnlyAssessor = 1,
+    DelegatedOperator = 2
+}
+
 public sealed record TrustedApproverKey(
     Guid UserId,
     string CredentialIdBase64Url,

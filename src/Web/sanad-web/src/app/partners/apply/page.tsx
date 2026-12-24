@@ -303,6 +303,7 @@ export default function ApplyItPartnerPage() {
                     {isAr ? "سنوات الخبرة" : "Years in Business"}
                   </label>
                   <SanadSelect
+                    lang={lang}
                     value={yearsExp}
                     onChange={setYearsExp}
                     options={[
@@ -319,6 +320,7 @@ export default function ApplyItPartnerPage() {
                     {isAr ? "عدد المهندسين" : "Engineering Team Size"}
                   </label>
                   <SanadSelect
+                    lang={lang}
                     value={engineersCount}
                     onChange={setEngineersCount}
                     options={[
@@ -334,6 +336,7 @@ export default function ApplyItPartnerPage() {
                     {isAr ? "نطاق التغطية الجغرافية" : "Geographic Coverage"}
                   </label>
                   <SanadSelect
+                    lang={lang}
                     value={coverage}
                     onChange={setCoverage}
                     options={[

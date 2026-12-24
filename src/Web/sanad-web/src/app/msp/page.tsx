@@ -234,15 +234,16 @@ export default function MspFleetConsolePage() {
                   key={client.slug}
                   className="sanad-card-elevated p-6 flex flex-col md:flex-row md:items-center justify-between gap-6"
                 >
-                  <div className="flex items-center gap-5">
-                    <ShieldRing score={client.resilienceScore} size={88} />
-                    <div className="space-y-1.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
+                    <ShieldRing score={client.resilienceScore} size={84} />
+                    <div className="space-y-1.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Building2 className="w-4 h-4 text-[var(--lapis-600)]" />
+                        <Building2 className="w-4 h-4 text-[var(--lapis-600)] shrink-0" />
                         <span className="font-display text-xl font-bold">
                           {isAr ? client.nameAr : client.nameEn}
                         </span>
                         <SeverityBadge
+                          lang={lang}
                           kind={needsAction ? "critical" : "secure"}
                           customLabel={
                             needsAction

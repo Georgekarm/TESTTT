@@ -1,8 +1,10 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 :root {
-  --font-readex: "Readex Pro", "Segoe UI", Tahoma, sans-serif;
-  --font-alexandria: "Alexandria", "Readex Pro", "Segoe UI", sans-serif;
+  --font-readex: "IBM Plex Sans Arabic", "Cairo", "Segoe UI", Tahoma, sans-serif;
+  --font-alexandria: "Cairo", "IBM Plex Sans Arabic", "Segoe UI", sans-serif;
+  --font-latin: "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", Consolas, "Courier New", monospace;
 
   /* Calm Command — Light First (Warm Papyrus Sand & Egyptian Blue Lapis) */
@@ -102,8 +104,28 @@ body {
   max-width: 100%;
 }
 
+html[lang="en"] body {
+  font-family: var(--font-latin);
+}
+
+html[lang="en"] .font-display {
+  font-family: var(--font-latin);
+  letter-spacing: -0.02em;
+}
+
 .font-display {
-  font-family: var(--font-alexandria), var(--font-readex), sans-serif;
+  font-family: var(--font-alexandria);
+  letter-spacing: 0;
+}
+
+/* Never apply negative letter-spacing to connected Arabic script (prevents broken ligatures & cramped letters) */
+[dir="rtl"] .tracking-tight,
+[dir="rtl"] .tracking-tighter {
+  letter-spacing: 0 !important;
+}
+
+[dir="rtl"] .font-display {
+  line-height: 1.32;
 }
 
 .font-mono-tech {
@@ -114,6 +136,15 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Subtle Architectural Girih Geometric Pattern (3.5% opacity — zero striped lines) */
@@ -326,6 +357,24 @@ body {
   animation: fadeSlideUp 280ms var(--ease-calm) both;
 }
 
+/* GPU-composited Scroll Reveal (Core Web Vitals safe: transform + opacity only, zero CLS) */
+.sanad-reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 420ms var(--ease-calm), transform 460ms var(--ease-calm);
+  will-change: opacity, transform;
+}
+
+.sanad-reveal-visible {
+  opacity: 1;
+  transform: translateY(0);
+  will-change: auto;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 /* Authentic A4 Print Engine — strips all dashboard chrome when printing formal reports */
 @media print {
   @page {
@@ -371,6 +420,10 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sanad-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

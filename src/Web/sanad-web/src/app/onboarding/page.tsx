@@ -53,11 +53,11 @@ Write-Host "Sanad Read-Only gMSA configured safely." -ForegroundColor Green
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col justify-between">
       <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-8 h-16 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Link href="/">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <Link href="/" className="shrink-0">
             <SanadLogo size="sm" lang={lang} />
           </Link>
-          <span className="text-xs font-bold text-[var(--text-muted)]">
+          <span className="hidden sm:inline text-xs font-bold text-[var(--text-muted)] truncate">
             / {isAr ? "ربط السينسور المحلي (SiteSensor)" : "SiteSensor Pairing"}
           </span>
         </div>
@@ -145,7 +145,7 @@ Write-Host "Sanad Read-Only gMSA configured safely." -ForegroundColor Green
             </h2>
 
             <div className="space-y-3 text-xs">
-              <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+              <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-bold text-sm">
                     {isAr
@@ -154,21 +154,21 @@ Write-Host "Sanad Read-Only gMSA configured safely." -ForegroundColor Green
                   </div>
                   <div className="text-[var(--text-secondary)] mt-0.5">
                     {isAr
-                      ? "سكربت PowerShell مفتوح وشفاف بدون طلب Domain Admin."
-                      : "Auditable PowerShell script—requires zero Domain Admin runtime rights."}
+                      ? "سكربت PowerShell مفتوح وشفاف بصلاحيات محددة بدون الحاجة لكلمة مرور المدير الرئيسية."
+                      : "Auditable PowerShell script using scoped permissions — no master admin password required."}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={downloadRealGmsaScript}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white font-bold shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white font-bold shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{isAr ? "تنزيل .ps1" : "Download .ps1"}</span>
                 </button>
               </div>
 
-              <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-dashed border-[var(--border-strong)] flex items-center justify-between gap-3">
+              <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-dashed border-[var(--border-strong)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-bold text-sm flex flex-wrap items-center gap-2">
                     <span>
@@ -178,19 +178,19 @@ Write-Host "Sanad Read-Only gMSA configured safely." -ForegroundColor Green
                     </span>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--warning-bg)] text-[var(--warning)] text-[10px]">
                       <Clock className="w-3 h-3" />
-                      Coming Soon
+                      {isAr ? "قريباً" : "Coming Soon"}
                     </span>
                   </div>
                   <div className="text-[var(--text-secondary)] mt-0.5">
                     {isAr
-                      ? "جاري تجهيز حزمة التثبيت الموقّعة رقمياً (MSI) لربطها مباشرة بـ Windows Server Lab."
+                      ? "جاري تجهيز حزمة التثبيت الموقّعة رقمياً (MSI) لربطها مباشرة بسيرفر ويندوز."
                       : "Code-signed MSI installer for automated Windows Server enrollment is currently being packaged."}
                   </div>
                 </div>
                 <button
                   type="button"
                   disabled
-                  className="px-3.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-muted)] font-bold shrink-0 cursor-not-allowed"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-muted)] font-bold shrink-0 cursor-not-allowed"
                 >
                   {isAr ? "قريباً" : "Soon"}
                 </button>
@@ -249,7 +249,7 @@ Write-Host "Sanad Read-Only gMSA configured safely." -ForegroundColor Green
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                 {isAr
                   ? "تقدر تستكشف بيئة التجربة التفاعلية الجاهزة (شركة النيل للتجارة) وتشوف شجرة الـ AD، محرر الـ GPO، الفايروول، وتقارير A4 الآن."
-                  : "Explore our interactive demo workspace (Nile Trading) with ADUC tree, 22 GPO policies, multi-vendor firewalls, and printable A4 reports."}
+                  : "Explore our interactive demo workspace (Nile Trading) with ADUC tree, 40+ Windows policies, multi-vendor firewalls, and printable A4 reports."}
               </p>
               <Link
                 href="/t/nile-trading/today"

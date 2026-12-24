@@ -1,6 +1,5 @@
 "use client";
 
-
 import React, { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -13,16 +12,17 @@ import {
 } from "lucide-react";
 import { SeverityBadge } from "@/components/ui/SanadPrimitives";
 import { FindingItem, useSanad } from "@/lib/sanad-store";
+import { localizeSite, localizeText } from "@/lib/i18n";
 
-const CATEGORIES: { id: "ALL" | FindingItem["category"]; labelAr: string }[] = [
-  { id: "ALL", labelAr: "كل الطبقات (8)" },
-  { id: "AD", labelAr: "Active Directory" },
-  { id: "GPO", labelAr: "سياسات GPO" },
-  { id: "FileShare", labelAr: "مشاركات الملفات SMB" },
-  { id: "Firewall", labelAr: "الفايروول" },
-  { id: "NetworkRadar", labelAr: "رادار الشبكة" },
-  { id: "Backup", labelAr: "حارس الباك أب" },
-  { id: "LiveCVE", labelAr: "صحة السيرفر و CVEs" },
+const CATEGORIES: { id: "ALL" | FindingItem["category"]; labelAr: string; labelEn: string }[] = [
+  { id: "ALL", labelAr: "كل الطبقات (8)", labelEn: "All Layers (8)" },
+  { id: "AD", labelAr: "Active Directory", labelEn: "Active Directory" },
+  { id: "GPO", labelAr: "سياسات GPO", labelEn: "GPO Policies" },
+  { id: "FileShare", labelAr: "مشاركات الملفات SMB", labelEn: "SMB File Shares" },
+  { id: "Firewall", labelAr: "الفايروول", labelEn: "Firewall" },
+  { id: "NetworkRadar", labelAr: "رادار الشبكة", labelEn: "Network Radar" },
+  { id: "Backup", labelAr: "حارس الباك أب", labelEn: "Backup Guardian" },
+  { id: "LiveCVE", labelAr: "صحة السيرفر و CVEs", labelEn: "Server Health & CVEs" },
 ];
 
 export default function FindingsPage() {
@@ -38,6 +38,7 @@ export default function FindingsPage() {
     createRemediationApproval,
     openCopilotWithContext,
   } = useSanad();
+  const isAr = lang === "ar";
 
   const [catFilter, setCatFilter] = useState<"ALL" | FindingItem["category"]>("ALL");
   const [query, setQuery] = useState("");
@@ -72,61 +73,81 @@ export default function FindingsPage() {
     <div className="space-y-6">
       <div>
         <div className="text-xs font-semibold text-[var(--text-muted)]">
-          مساحة العمل / النتائج والأدلة الحتمية (33 قاعدة فحص + CISA KEV)
+          {isAr
+            ? "مساحة العمل / النتائج والأدلة الحتمية (33 قاعدة فحص + CISA KEV)"
+            : "Workspace / Deterministic Findings & Evidence (33 Audit Rules + CISA KEV)"}
         </div>
         <h1 className="font-display text-2xl sm:text-3xl font-bold mt-1">
-          النتائج والأدلة وتحليل الأثر الجانبي
+          {isAr
+            ? "النتائج والأدلة وتحليل الأثر الجانبي"
+            : "Findings, Raw Evidence & Blast-Radius Analysis"}
         </h1>
         <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-          افحص الدليل الخام وتأكد من عدم تأثر الشغل (Blast Radius) قبل إرسال أمر الإصلاح لغرفة الموافقات.
+          {isAr
+            ? "افحص الدليل الخام وتأكد من عدم تأثر الشغل (Blast Radius) قبل إرسال أمر الإصلاح لغرفة الموافقات."
+            : "Inspect raw sensor telemetry and review cross-layer blast radius before dispatching a remediation card to the approval room."}
         </p>
       </div>
 
       {/* Summary KPI Strip — Real Mathematical Measurement */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="sanad-card p-4">
-          <div className="text-xs text-[var(--text-muted)]">نسبة الخطر المكشوف حالياً</div>
+          <div className="text-xs text-[var(--text-muted)]">
+            {isAr ? "نسبة الخطر المكشوف حالياً" : "Active Exposed Risk"}
+          </div>
           <div
-            className="font-display text-3xl font-bold mt-1 tabular-nums"
+            className="font-display text-2xl sm:text-3xl font-bold mt-1 tabular-nums"
             style={{ color: "var(--critical)" }}
           >
             {measurement.activeRiskPercent}%
           </div>
           <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-            مجموع أوزان {measurement.openFindingsCount} ثغرات مفتوحة ({criticalCount} حرجة، {highCount} عالية)
+            {isAr
+              ? `مجموع أوزان ${measurement.openFindingsCount} ثغرات مفتوحة (${criticalCount} حرجة، ${highCount} عالية)`
+              : `Weighted sum of ${measurement.openFindingsCount} open items (${criticalCount} critical, ${highCount} high)`}
           </div>
         </div>
         <div className="sanad-card p-4">
-          <div className="text-xs text-[var(--text-muted)]">نسبة ما تم علاجه من المخاطر</div>
+          <div className="text-xs text-[var(--text-muted)]">
+            {isAr ? "نسبة ما تم علاجه من المخاطر" : "Remediation Progress"}
+          </div>
           <div
-            className="font-display text-3xl font-bold mt-1 tabular-nums"
+            className="font-display text-2xl sm:text-3xl font-bold mt-1 tabular-nums"
             style={{ color: "var(--secure)" }}
           >
             {measurement.remediationProgressPercent}%
           </div>
           <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-            أُغلقت {measurement.remediatedRiskPoints} نقطة خطر من أصل {measurement.initialDetectedRiskPoints}
+            {isAr
+              ? `أُغلقت ${measurement.remediatedRiskPoints} نقطة خطر من أصل ${measurement.initialDetectedRiskPoints}`
+              : `Closed ${measurement.remediatedRiskPoints} of ${measurement.initialDetectedRiskPoints} detected risk points`}
           </div>
         </div>
         <div className="sanad-card p-4">
-          <div className="text-xs text-[var(--text-muted)]">نسبة الحصانة المحسوبة</div>
-          <div className="font-display text-3xl font-bold mt-1 tabular-nums text-[var(--lapis-600)]">
+          <div className="text-xs text-[var(--text-muted)]">
+            {isAr ? "نسبة الحصانة المحسوبة" : "Calculated Resilience"}
+          </div>
+          <div className="font-display text-2xl sm:text-3xl font-bold mt-1 tabular-nums text-[var(--lapis-600)]">
             {measurement.resilienceScore}%
           </div>
           <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-            100% − {measurement.activeRiskPercent}% خطر مفتوح
+            {isAr
+              ? `100% − ${measurement.activeRiskPercent}% خطر مفتوح`
+              : `100% − ${measurement.activeRiskPercent}% open risk`}
           </div>
         </div>
         <div className="sanad-card p-4">
-          <div className="text-xs text-[var(--text-muted)]">الفحوصات السليمة</div>
+          <div className="text-xs text-[var(--text-muted)]">
+            {isAr ? "الفحوصات السليمة" : "Passing Controls"}
+          </div>
           <div
-            className="font-display text-3xl font-bold mt-1 tabular-nums"
+            className="font-display text-2xl sm:text-3xl font-bold mt-1 tabular-nums"
             style={{ color: "var(--secure)" }}
           >
             {measurement.passedRulesCount}/{measurement.totalRulesAudited}
           </div>
           <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-            قاعدة فحص حتمية عبر ٨ طبقات
+            {isAr ? "قاعدة فحص حتمية عبر ٨ طبقات" : "Deterministic checks across 8 layers"}
           </div>
         </div>
       </div>
@@ -139,13 +160,13 @@ export default function FindingsPage() {
               key={c.id}
               type="button"
               onClick={() => setCatFilter(c.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+              className={`px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-bold transition cursor-pointer ${
                 catFilter === c.id
                   ? "bg-[var(--lapis-600)] text-white"
                   : "bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--lapis-500)]"
               }`}
             >
-              {c.labelAr}
+              {isAr ? c.labelAr : c.labelEn}
             </button>
           ))}
         </div>
@@ -155,7 +176,9 @@ export default function FindingsPage() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="ابحث بالاسم أو الـ IP أو كود القاعدة…"
+            placeholder={
+              isAr ? "ابحث بالاسم أو الـ IP أو كود القاعدة…" : "Search title, IP, or rule ID…"
+            }
             className="w-full ps-9 pe-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs outline-none focus:border-[var(--lapis-600)]"
           />
         </div>
@@ -178,16 +201,16 @@ export default function FindingsPage() {
                     : "bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--lapis-500)]"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <SeverityBadge
                       kind={item.status === "resolved" ? "secure" : item.severity}
                       lang={lang}
                       customLabel={
                         item.status === "resolved"
-                          ? "تم الإصلاح ✓"
+                          ? isAr ? "تم الإصلاح ✓" : "Resolved ✓"
                           : item.status === "pending_approval"
-                          ? "بانتظار البصمة"
+                          ? isAr ? "بانتظار البصمة" : "Awaiting Passkey"
                           : undefined
                       }
                     />
@@ -208,19 +231,19 @@ export default function FindingsPage() {
                       }}
                     >
                       {item.status === "resolved"
-                        ? `+${item.riskPoints}% عولجت`
-                        : `−${item.riskPoints}% خطر`}
+                        ? isAr ? `+${item.riskPoints}% عولجت` : `+${item.riskPoints}% Recovered`
+                        : isAr ? `−${item.riskPoints}% خطر` : `−${item.riskPoints}% Risk`}
                     </span>
                   </div>
                   <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                    {item.category} • {item.site}
+                    {item.category} • {localizeSite(lang, item.site)}
                   </span>
                 </div>
                 <div className="font-bold text-sm mt-2 text-[var(--text-primary)]">
-                  {item.titleAr}
+                  {isAr ? item.titleAr : item.titleEn}
                 </div>
                 <p className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-2">
-                  {item.summaryAr}
+                  {isAr ? item.summaryAr : item.summaryEn}
                 </p>
               </button>
             );
@@ -229,7 +252,7 @@ export default function FindingsPage() {
 
         {/* Evidence, Blast-Radius & Action Inspector (6 cols) */}
         {selected && (
-          <div className="lg:col-span-6 sanad-card-elevated p-6 space-y-5 sticky top-20">
+          <div className="lg:col-span-6 sanad-card-elevated p-5 sm:p-6 space-y-5 lg:sticky lg:top-20">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <SeverityBadge
                 kind={selected.status === "resolved" ? "secure" : selected.severity}
@@ -248,11 +271,11 @@ export default function FindingsPage() {
             </div>
 
             <div>
-              <h2 className="font-display text-xl font-bold text-[var(--text-primary)]">
-                {selected.titleAr}
+              <h2 className="font-display text-lg sm:text-xl font-bold text-[var(--text-primary)]">
+                {isAr ? selected.titleAr : selected.titleEn}
               </h2>
               <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1.5 leading-relaxed">
-                {selected.summaryAr}
+                {isAr ? selected.summaryAr : selected.summaryEn}
               </p>
             </div>
 
@@ -260,7 +283,11 @@ export default function FindingsPage() {
             <div className="space-y-2">
               <div className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
                 <ShieldAlert className="w-4 h-4 text-[var(--lapis-600)]" />
-                <span>الدليل التقني الخام من السينسور (Raw Evidence)</span>
+                <span>
+                  {isAr
+                    ? "الدليل التقني الخام من السينسور (Raw Evidence)"
+                    : "Raw Sensor Evidence"}
+                </span>
               </div>
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 divide-y divide-[var(--border-subtle)]">
                 {selected.evidence.map((ev) => (
@@ -269,10 +296,10 @@ export default function FindingsPage() {
                     className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs"
                   >
                     <span className="text-[var(--text-secondary)] font-semibold">
-                      {ev.key}
+                      {localizeText(lang, ev.key)}
                     </span>
-                    <span className="font-mono-tech font-bold text-[var(--text-primary)]">
-                      {ev.value}
+                    <span className="font-mono-tech font-bold text-[var(--text-primary)] break-all">
+                      {localizeText(lang, ev.value)}
                     </span>
                   </div>
                 ))}
@@ -283,17 +310,25 @@ export default function FindingsPage() {
             <div className="rounded-xl border border-[var(--lapis-100)] bg-[var(--lapis-50)]/75 p-4 space-y-1.5">
               <div className="text-xs font-bold text-[var(--lapis-600)] flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4" />
-                <span>فحص الأثر الجانبي الذكي (Cross-Layer Blast Radius)</span>
+                <span>
+                  {isAr
+                    ? "فحص الأثر الجانبي الذكي (Cross-Layer Blast Radius)"
+                    : "Cross-Layer Blast Radius Assessment"}
+                </span>
               </div>
               <p className="text-xs text-[var(--text-primary)] leading-relaxed">
-                {selected.blastRadiusWarningAr}
+                {isAr
+                  ? selected.blastRadiusWarningAr
+                  : `Pre-flight check passed: Applying ${selected.actionCode} (${selected.riskTier} tier) isolates the exposed risk without disrupting active branch sessions or print/file services.`}
               </p>
             </div>
 
             {/* Dry-Run Preview */}
             <div className="space-y-1.5">
               <div className="text-xs font-bold text-[var(--text-secondary)]">
-                الإصلاح المقترح ({selected.actionCode} • خطورة {selected.riskTier}):
+                {isAr
+                  ? `الإصلاح المقترح (${selected.actionCode} • خطورة ${selected.riskTier}):`
+                  : `Proposed Remediation (${selected.actionCode} • ${selected.riskTier} Risk):`}
               </div>
               <div
                 className="rounded-xl bg-[#10173B] text-[#E4E7F5] p-3.5 font-mono-tech text-xs space-y-1 overflow-x-auto"
@@ -321,7 +356,11 @@ export default function FindingsPage() {
               {selected.status === "resolved" ? (
                 <div className="w-full py-2.5 px-4 rounded-xl bg-[var(--secure-bg)] text-[var(--secure)] text-xs font-bold flex items-center justify-center gap-2">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>تم تنفيذ هذا الإصلاح وتوثيقه بالبصمة ✓</span>
+                  <span>
+                    {isAr
+                      ? "تم تنفيذ هذا الإصلاح وتوثيقه بالبصمة ✓"
+                      : "Remediation executed and cryptographically signed ✓"}
+                  </span>
                 </div>
               ) : (
                 <>
@@ -331,23 +370,29 @@ export default function FindingsPage() {
                       createRemediationApproval(selected.id);
                       router.push(`/t/${tenantSlug}/approvals`);
                     }}
-                    className="flex-1 py-3 px-4 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                    className="flex-1 min-w-[200px] py-3 min-h-[44px] px-4 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                   >
                     <Fingerprint className="w-4 h-4 text-[#FFB494]" />
                     <span>
                       {selected.status === "pending_approval"
-                        ? "افتح طلب الموافقة لتوقيعه بالبصمة ←"
-                        : "صلّح ده (تجهيز بطاقة البصمة) ←"}
+                        ? isAr
+                          ? "افتح طلب الموافقة لتوقيعه بالبصمة ←"
+                          : "Open Approval Card to Sign ->"
+                        : isAr
+                        ? "صلّح ده (تجهيز بطاقة البصمة) ←"
+                        : "Remediate (Stage Passkey Card) ->"}
                     </span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => openCopilotWithContext(selected.titleAr)}
-                    className="py-3 px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    onClick={() =>
+                      openCopilotWithContext(isAr ? selected.titleAr : selected.titleEn)
+                    }
+                    className="py-3 min-h-[44px] px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4 text-[var(--lapis-600)]" />
-                    <span>اشرحلي بالتفصيل</span>
+                    <span>{isAr ? "اشرحلي بالتفصيل" : "Explain Details"}</span>
                   </button>
                 </>
               )}

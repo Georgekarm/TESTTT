@@ -308,6 +308,7 @@ export default function RequestItPartnerPage() {
                     {isAr ? "عدد الموظفين" : "Employees"}
                   </label>
                   <SanadSelect
+                    lang={lang}
                     value={employeesRange}
                     onChange={setEmployeesRange}
                     options={[
@@ -324,6 +325,7 @@ export default function RequestItPartnerPage() {
                     {isAr ? "المقر الرئيسي" : "Primary Location"}
                   </label>
                   <SanadSelect
+                    lang={lang}
                     value={city}
                     onChange={setCity}
                     options={[

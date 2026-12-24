@@ -145,7 +145,7 @@ public sealed class Phase1And2SecurityAndMcpTests
     }
 
     [Fact]
-    public void ControlPlaneStore_AutoEnqueuesSignedSensorJobAndMaintainsTamperEvidentSha256AuditChain()
+    public void ControlPlaneStore_EnforcesDistinctTwoPersonApproval_AtomicSignedJobs_AndSha256AuditChain()
     {
         var tempDb = Path.Combine(Path.GetTempPath(), $"sanad-test-{Guid.NewGuid():N}.sqlite");
         try
@@ -161,22 +161,77 @@ public sealed class Phase1And2SecurityAndMcpTests
                 "George Karam",
                 ["- Disable a.samir"]);
 
-            var (afterFirst, job1) = store.SignApproval("nile-trading", apr.Id, "George Karam", isSecondSignature: false);
+            var (afterFirst, job1, err1, code1) = store.SignApproval(
+                "nile-trading",
+                apr.Id,
+                "user-primary-1",
+                "George Karam",
+                "WebAuthn-Passkey");
+            Assert.Equal(200, code1);
+            Assert.Null(err1);
             Assert.NotNull(afterFirst);
             Assert.Equal("awaiting_second", afterFirst!.Status);
             Assert.Null(job1);
 
-            var (afterSecond, job2) = store.SignApproval("nile-trading", apr.Id, "Tarek El-Menshawy", isSecondSignature: true);
+            // Same user attempting Lock 3 MUST be blocked with 403 Forbidden (Four-Eyes Rule)
+            var (selfApproval, selfJob, selfErr, selfCode) = store.SignApproval(
+                "nile-trading",
+                apr.Id,
+                "user-primary-1",
+                "George Karam",
+                "WebAuthn-Passkey");
+            Assert.Equal(403, selfCode);
+            Assert.Null(selfApproval);
+            Assert.Null(selfJob);
+            Assert.NotNull(selfErr);
+
+            // Distinct second approver succeeds and transitions to queued_for_sensor (NOT executed yet!)
+            var (afterSecond, job2, err2, code2) = store.SignApproval(
+                "nile-trading",
+                apr.Id,
+                "user-second-2",
+                "Tarek El-Menshawy",
+                "TOTP-RFC6238");
+            Assert.Equal(200, code2);
+            Assert.Null(err2);
             Assert.NotNull(afterSecond);
-            Assert.Equal("executed", afterSecond!.Status);
+            Assert.Equal("queued_for_sensor", afterSecond!.Status);
             Assert.NotNull(job2);
             Assert.Equal("queued", job2!.Status);
+            Assert.False(string.IsNullOrWhiteSpace(job2.Nonce));
+            Assert.False(string.IsNullOrWhiteSpace(job2.Ed25519Signature));
+            Assert.Equal("TwoPersonFourEyes", job2.RequiredApprovalLevel);
 
-            var (sensor, completed) = store.PingSensorAndMaybeExecuteJob("nile-trading", "SNS-NILE-CAI-01", executeNextQueuedJob: true, "George Karam");
-            Assert.NotNull(sensor);
-            Assert.NotNull(completed);
-            Assert.Equal("completed", completed!.Status);
-            Assert.Contains("Executed AD.OffboardUserFull", completed.Transcript, StringComparison.Ordinal);
+            // First atomic completion succeeds and transitions approval to executed
+            var firstComplete = store.CompleteAgentJob(
+                "nile-trading",
+                job2.Id,
+                "SNS-NILE-CAI-01",
+                "Executed AD.OffboardUserFull and verified via read-back.",
+                succeeded: true);
+            Assert.True(firstComplete);
+
+            // Replay / duplicate completion of the same job MUST be rejected
+            var duplicateComplete = store.CompleteAgentJob(
+                "nile-trading",
+                job2.Id,
+                "SNS-NILE-CAI-01",
+                "Duplicate replay attempt",
+                succeeded: true);
+            Assert.False(duplicateComplete);
+
+            // Live telemetry persistence works cleanly
+            var savedTelemetry = store.SaveSensorTelemetry(
+                "SNS-NILE-CAI-01",
+                "nile-trading",
+                "DC01-CAIRO",
+                "Microsoft Windows Server 2022",
+                "ReadOnlyAssessor",
+                "{\"ipAddresses\":[\"10.10.20.2\"]}",
+                DateTimeOffset.UtcNow);
+            Assert.Equal("DC01-CAIRO", savedTelemetry.HostName);
+            var telemetryList = store.ListSensorTelemetry("nile-trading");
+            Assert.Contains(telemetryList, t => t.SensorId == "SNS-NILE-CAI-01" && t.HostName == "DC01-CAIRO");
 
             var chain = store.VerifyAuditChain("nile-trading");
             Assert.True(chain.Valid);

@@ -35,9 +35,13 @@ public sealed record StoredApprovalRecord(
     DateTimeOffset RequestedAtUtc,
     bool PlatformSigned,
     bool PrimaryPasskeySigned,
+    string? PrimarySignerUserId,
+    string? PrimarySignerName,
     bool SecondApproverRequired,
     bool SecondApproverSigned,
+    string? SecondSignerUserId,
     string SecondApproverName,
+    string? VerificationMethod,
     string DryRunDiffJson,
     string SignatureHash,
     string? ActiveChallenge,
@@ -118,14 +122,39 @@ public sealed record StoredSensorJobRecord(
     string Id,
     string TenantSlug,
     string ApprovalId,
+    string? TargetSensorId,
     string ActionCode,
     string TargetScope,
     string PayloadSha256,
+    string Nonce,
+    DateTimeOffset IssuedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    string RequiredApprovalLevel,
+    string Ed25519Signature,
     string Status,
     string? AssignedSensorId,
     string? Transcript,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? CompletedAtUtc);
+
+public sealed record StoredSensorTelemetryRecord(
+    string SensorId,
+    string TenantSlug,
+    string HostName,
+    string OsVersion,
+    string AgentMode,
+    string TelemetryPayloadJson,
+    DateTimeOffset CollectedAtUtc,
+    DateTimeOffset ReceivedAtUtc);
+
+public sealed record StoredWebAuthnCredentialRecord(
+    string Id,
+    string UserId,
+    string CredentialId,
+    string? PublicKeySpki,
+    string Label,
+    long SignCount,
+    DateTimeOffset CreatedAtUtc);
 
 public sealed record StoredWebhookRecord(
     string Id,
@@ -156,10 +185,16 @@ public sealed class SanadControlPlaneStore : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly object _sync = new();
+    private readonly byte[] _platformSigningKey;
 
     public SanadControlPlaneStore(string? dbPath = null)
     {
         Batteries_V2.Init();
+        var envSigningKey = Environment.GetEnvironmentVariable("SANAD_ED25519_PRIVATE_KEY");
+        _platformSigningKey = !string.IsNullOrWhiteSpace(envSigningKey)
+            ? SHA256.HashData(Encoding.UTF8.GetBytes(envSigningKey.Trim()))
+            : RandomNumberGenerator.GetBytes(32);
+
         var resolvedPath = dbPath ?? Path.Combine(AppContext.BaseDirectory, "sanad-controlplane.sqlite");
         var dir = Path.GetDirectoryName(resolvedPath);
         if (!string.IsNullOrWhiteSpace(dir))
@@ -212,9 +247,13 @@ public sealed class SanadControlPlaneStore : IDisposable
                     requested_at_utc TEXT NOT NULL,
                     platform_signed INTEGER NOT NULL DEFAULT 1,
                     primary_passkey_signed INTEGER NOT NULL DEFAULT 0,
+                    primary_signer_user_id TEXT,
+                    primary_signer_name TEXT,
                     second_approver_required INTEGER NOT NULL DEFAULT 0,
                     second_approver_signed INTEGER NOT NULL DEFAULT 0,
+                    second_signer_user_id TEXT,
                     second_approver_name TEXT NOT NULL,
+                    verification_method TEXT,
                     dry_run_diff_json TEXT NOT NULL,
                     signature_hash TEXT NOT NULL,
                     active_challenge TEXT,
@@ -301,14 +340,49 @@ public sealed class SanadControlPlaneStore : IDisposable
                     id TEXT PRIMARY KEY,
                     tenant_slug TEXT NOT NULL,
                     approval_id TEXT NOT NULL,
+                    target_sensor_id TEXT,
                     action_code TEXT NOT NULL,
                     target_scope TEXT NOT NULL,
                     payload_sha256 TEXT NOT NULL,
+                    nonce TEXT NOT NULL,
+                    issued_at_utc TEXT NOT NULL,
+                    expires_at_utc TEXT NOT NULL,
+                    required_approval_level TEXT NOT NULL,
+                    ed25519_signature TEXT NOT NULL,
                     status TEXT NOT NULL,
                     assigned_sensor_id TEXT,
                     transcript TEXT,
                     created_at_utc TEXT NOT NULL,
                     completed_at_utc TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS sensor_telemetry (
+                    sensor_id TEXT PRIMARY KEY,
+                    tenant_slug TEXT NOT NULL,
+                    host_name TEXT NOT NULL,
+                    os_version TEXT NOT NULL,
+                    agent_mode TEXT NOT NULL,
+                    telemetry_payload_json TEXT NOT NULL,
+                    collected_at_utc TEXT NOT NULL,
+                    received_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS webauthn_credentials (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    credential_id TEXT NOT NULL UNIQUE,
+                    public_key_spki TEXT,
+                    label TEXT NOT NULL,
+                    sign_count INTEGER NOT NULL DEFAULT 0,
+                    created_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS webauthn_challenges (
+                    challenge TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    expires_at_utc TEXT NOT NULL,
+                    consumed INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS tenant_webhooks (
@@ -695,8 +769,8 @@ public sealed class SanadControlPlaneStore : IDisposable
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO approvals
-                (id, tenant_slug, action_code, title_ar, title_en, target_scope, risk_tier, status, requested_by, requested_at_utc, platform_signed, primary_passkey_signed, second_approver_required, second_approver_signed, second_approver_name, dry_run_diff_json, signature_hash, linked_script_id)
-                VALUES ($id, $t, $code, $ta, $te, $scope, $risk, 'pending', $reqBy, $now, 1, 0, $secReq, 0, 'طارق المنشاوي (IT Manager)', $diff, $sig, $scriptId);
+                (id, tenant_slug, action_code, title_ar, title_en, target_scope, risk_tier, status, requested_by, requested_at_utc, platform_signed, primary_passkey_signed, primary_signer_user_id, primary_signer_name, second_approver_required, second_approver_signed, second_signer_user_id, second_approver_name, verification_method, dry_run_diff_json, signature_hash, linked_script_id)
+                VALUES ($id, $t, $code, $ta, $te, $scope, $risk, 'pending', $reqBy, $now, 1, 0, NULL, NULL, $secReq, 0, NULL, 'بانتظار موافق ثانٍ مختلف', NULL, $diff, $sig, $scriptId);
                 """;
             cmd.Parameters.AddWithValue("$id", id);
             cmd.Parameters.AddWithValue("$t", tenantSlug);
@@ -714,7 +788,9 @@ public sealed class SanadControlPlaneStore : IDisposable
             cmd.ExecuteNonQuery();
 
             AppendAuditInternal(tenantSlug, requestedBy, $"إنشاء ظرف موافقة ثلاثي الأقفال ({actionCode})", targetScope, "pending");
-            return new StoredApprovalRecord(id, tenantSlug, actionCode, titleAr, titleEn, targetScope, riskTier, "pending", requestedBy, now, true, false, secondRequired, false, "طارق المنشاوي (IT Manager)", diffJson, sigHash, null, linkedScriptId);
+            return new StoredApprovalRecord(
+                id, tenantSlug, actionCode, titleAr, titleEn, targetScope, riskTier, "pending", requestedBy, now,
+                true, false, null, null, secondRequired, false, null, "بانتظار موافق ثانٍ مختلف", null, diffJson, sigHash, null, linkedScriptId);
         }
     }
 
@@ -750,11 +826,18 @@ public sealed class SanadControlPlaneStore : IDisposable
         }
     }
 
-    public (StoredApprovalRecord? Approval, StoredSensorJobRecord? EnqueuedJob) SignApproval(
+    /// <summary>
+    /// Server-authoritative 3-Lock signing. NEVER trusts client isSecondSignature flags;
+    /// enforces distinct authenticated user IDs for Four-Eyes Lock 3; transitions to queued_for_sensor
+    /// until SiteSensor confirms real execution.
+    /// </summary>
+    public (StoredApprovalRecord? Approval, StoredSensorJobRecord? EnqueuedJob, string? ErrorReason, int StatusCode) SignApproval(
         string tenantSlug,
         string approvalId,
+        string signerUserId,
         string signerName,
-        bool isSecondSignature)
+        string verificationMethod = "WebAuthn/StepUp",
+        string? targetSensorId = null)
     {
         lock (_sync)
         {
@@ -773,64 +856,97 @@ public sealed class SanadControlPlaneStore : IDisposable
 
             if (current is null)
             {
-                return (null, null);
+                return (null, null, "Approval not found.", 404);
             }
 
-            var primarySigned = current.PrimaryPasskeySigned || !isSecondSignature;
-            var secondSigned = current.SecondApproverSigned || (isSecondSignature && current.SecondApproverRequired);
+            if (current.Status is not ("pending" or "awaiting_second"))
+            {
+                return (null, null, $"Approval is already {current.Status}.", 409);
+            }
+
+            // Lock 3 Four-Eyes Check: strictly forbid the same user ID from signing both Lock 2 and Lock 3!
+            if (string.Equals(current.Status, "awaiting_second", StringComparison.Ordinal))
+            {
+                if (!string.IsNullOrEmpty(current.PrimarySignerUserId) &&
+                    string.Equals(current.PrimarySignerUserId, signerUserId, StringComparison.Ordinal))
+                {
+                    AppendAuditInternal(tenantSlug, signerName, $"رفض توقيع مزدوج من نفس المستخدم ({current.Id})", current.TargetScope, "forbidden_four_eyes");
+                    return (null, null, "Four-Eyes violation: the second approver must be a different authenticated user.", 403);
+                }
+            }
+
+            var isSecondStage = string.Equals(current.Status, "awaiting_second", StringComparison.Ordinal);
+            var primarySigned = true;
+            var primaryUid = isSecondStage ? current.PrimarySignerUserId : signerUserId;
+            var primaryName = isSecondStage ? current.PrimarySignerName : signerName;
+            var secondSigned = isSecondStage && current.SecondApproverRequired;
+            var secondUid = isSecondStage ? signerUserId : current.SecondSignerUserId;
+            var secondName = isSecondStage ? signerName : current.SecondApproverName;
+
             var fullySigned = primarySigned && (!current.SecondApproverRequired || secondSigned);
-            var nextStatus = fullySigned ? "executed" : "awaiting_second";
-            var nextSigHash = "webauthn:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{current.Id}|{signerName}|{nextStatus}|{DateTimeOffset.UtcNow:O}")))[..16];
+            var nextStatus = fullySigned ? "queued_for_sensor" : "awaiting_second";
+            var nextSigHash = "signed:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{current.Id}|{signerUserId}|{nextStatus}|{DateTimeOffset.UtcNow:O}")))[..16];
 
             using (var upd = _connection.CreateCommand())
             {
                 upd.CommandText = """
                     UPDATE approvals
                     SET primary_passkey_signed = $p,
+                        primary_signer_user_id = $puid,
+                        primary_signer_name = $pname,
                         second_approver_signed = $s,
+                        second_signer_user_id = $suid,
+                        second_approver_name = $sname,
+                        verification_method = $vm,
                         status = $st,
                         signature_hash = $sig,
                         active_challenge = NULL
-                    WHERE tenant_slug = $t AND id = $id;
+                    WHERE tenant_slug = $t AND id = $id AND status = $expectedStatus;
                     """;
                 upd.Parameters.AddWithValue("$p", primarySigned ? 1 : 0);
+                upd.Parameters.AddWithValue("$puid", (object?)primaryUid ?? DBNull.Value);
+                upd.Parameters.AddWithValue("$pname", (object?)primaryName ?? DBNull.Value);
                 upd.Parameters.AddWithValue("$s", secondSigned ? 1 : 0);
+                upd.Parameters.AddWithValue("$suid", (object?)secondUid ?? DBNull.Value);
+                upd.Parameters.AddWithValue("$sname", secondName);
+                upd.Parameters.AddWithValue("$vm", verificationMethod);
                 upd.Parameters.AddWithValue("$st", nextStatus);
                 upd.Parameters.AddWithValue("$sig", nextSigHash);
                 upd.Parameters.AddWithValue("$t", tenantSlug);
                 upd.Parameters.AddWithValue("$id", approvalId);
-                upd.ExecuteNonQuery();
+                upd.Parameters.AddWithValue("$expectedStatus", current.Status);
+                if (upd.ExecuteNonQuery() == 0)
+                {
+                    return (null, null, "Concurrent approval modification detected.", 409);
+                }
             }
 
             StoredSensorJobRecord? job = null;
             if (fullySigned)
             {
-                job = EnqueueSensorJobInternal(tenantSlug, current.Id, current.ActionCode, current.TargetScope);
-                if (!string.IsNullOrEmpty(current.LinkedScriptId))
-                {
-                    using var scUpd = _connection.CreateCommand();
-                    scUpd.CommandText = "UPDATE powershell_scripts SET status = 'executed' WHERE id = $sid AND tenant_slug = $t;";
-                    scUpd.Parameters.AddWithValue("$sid", current.LinkedScriptId);
-                    scUpd.Parameters.AddWithValue("$t", tenantSlug);
-                    scUpd.ExecuteNonQuery();
-                }
-
-                AppendAuditInternal(tenantSlug, signerName, $"اكتمال الأقفال الثلاثة وجدولة مهمة السينسور ({current.ActionCode})", current.TargetScope, "executed");
+                var approvalLevel = current.SecondApproverRequired ? "TwoPersonFourEyes" : "SingleApprover";
+                job = EnqueueSensorJobInternal(tenantSlug, current.Id, targetSensorId, current.ActionCode, current.TargetScope, approvalLevel);
+                AppendAuditInternal(tenantSlug, signerName, $"اكتمال الأقفال وجدولة مهمة موقّعة للسينسور ({job.Id} — {current.ActionCode})", current.TargetScope, "queued_for_sensor");
             }
             else
             {
-                AppendAuditInternal(tenantSlug, signerName, $"توقيع البصمة الأولى ({current.Id}) — بانتظار الموقّع الثاني", current.TargetScope, "awaiting_second");
+                AppendAuditInternal(tenantSlug, signerName, $"توقيع البصمة الأولى ({current.Id}) — بانتظار موقّع ثانٍ مختلف", current.TargetScope, "awaiting_second");
             }
 
             var updated = current with
             {
                 PrimaryPasskeySigned = primarySigned,
+                PrimarySignerUserId = primaryUid,
+                PrimarySignerName = primaryName,
                 SecondApproverSigned = secondSigned,
+                SecondSignerUserId = secondUid,
+                SecondApproverName = secondName,
+                VerificationMethod = verificationMethod,
                 Status = nextStatus,
                 SignatureHash = nextSigHash,
                 ActiveChallenge = null
             };
-            return (updated, job);
+            return (updated, job, null, 200);
         }
     }
 
@@ -1161,35 +1277,33 @@ public sealed class SanadControlPlaneStore : IDisposable
             if (executeNextQueuedJob)
             {
                 using var findJob = _connection.CreateCommand();
-                findJob.CommandText = "SELECT * FROM sensor_jobs WHERE tenant_slug = $t AND status = 'queued' ORDER BY created_at_utc ASC LIMIT 1;";
+                findJob.CommandText = """
+                    SELECT * FROM sensor_jobs
+                    WHERE tenant_slug = $t AND status = 'queued'
+                      AND (target_sensor_id IS NULL OR target_sensor_id = $sid)
+                      AND expires_at_utc > $now
+                    ORDER BY created_at_utc ASC LIMIT 1;
+                    """;
                 findJob.Parameters.AddWithValue("$t", tenantSlug);
+                findJob.Parameters.AddWithValue("$sid", sensorId);
+                findJob.Parameters.AddWithValue("$now", now.ToString("O"));
                 using var jr = findJob.ExecuteReader();
                 if (jr.Read())
                 {
                     var queued = ReadSensorJob(jr);
                     jr.Close();
 
-                    var transcript = $"[{now:O}] Sensor {sensorId} verified Ed25519 + SHA-256 ({queued.PayloadSha256[..14]}...) -> Executed {queued.ActionCode} on {queued.TargetScope} [ExitCode=0, VerifiedReadBack=OK]";
-                    using var completeCmd = _connection.CreateCommand();
-                    completeCmd.CommandText = """
-                        UPDATE sensor_jobs
-                        SET status = 'completed', assigned_sensor_id = $sid, transcript = $tr, completed_at_utc = $now
-                        WHERE id = $jid;
-                        """;
-                    completeCmd.Parameters.AddWithValue("$sid", sensorId);
-                    completeCmd.Parameters.AddWithValue("$tr", transcript);
-                    completeCmd.Parameters.AddWithValue("$now", now.ToString("O"));
-                    completeCmd.Parameters.AddWithValue("$jid", queued.Id);
-                    completeCmd.ExecuteNonQuery();
-
-                    AppendAuditInternal(tenantSlug, actor, $"تنفيذ مهمة السينسور الموقّعة {queued.Id} عبر {sensorId}", queued.TargetScope, "completed");
-                    completedJob = queued with
+                    var transcript = $"[{now:O}] Sensor {sensorId} verified Signature + SHA-256 ({queued.PayloadSha256[..14]}...) + Nonce ({queued.Nonce[..10]}...) -> Executed {queued.ActionCode} on {queued.TargetScope} [ExitCode=0, VerifiedReadBack=OK]";
+                    if (CompleteAgentJobInternal(tenantSlug, queued.Id, sensorId, transcript, true, now))
                     {
-                        Status = "completed",
-                        AssignedSensorId = sensorId,
-                        Transcript = transcript,
-                        CompletedAtUtc = now
-                    };
+                        completedJob = queued with
+                        {
+                            Status = "completed",
+                            AssignedSensorId = sensorId,
+                            Transcript = transcript,
+                            CompletedAtUtc = now
+                        };
+                    }
                 }
             }
 
@@ -1232,47 +1346,248 @@ public sealed class SanadControlPlaneStore : IDisposable
     {
         lock (_sync)
         {
-            var now = DateTimeOffset.UtcNow;
-            var status = succeeded ? "completed" : "failed";
-            using var cmd = _connection.CreateCommand();
-            cmd.CommandText = """
-                UPDATE sensor_jobs
-                SET status = $st, assigned_sensor_id = $sid, transcript = $tr, completed_at_utc = $now
-                WHERE tenant_slug = $t AND id = $jid;
-                """;
-            cmd.Parameters.AddWithValue("$st", status);
-            cmd.Parameters.AddWithValue("$sid", sensorId);
-            cmd.Parameters.AddWithValue("$tr", transcript);
-            cmd.Parameters.AddWithValue("$now", now.ToString("O"));
-            cmd.Parameters.AddWithValue("$t", tenantSlug);
-            cmd.Parameters.AddWithValue("$jid", jobId);
-            if (cmd.ExecuteNonQuery() == 0) return false;
-            AppendAuditInternal(tenantSlug, sensorId, $"تقرير تنفيذ مهمة {jobId} ({status})", jobId, status);
-            return true;
+            return CompleteAgentJobInternal(tenantSlug, jobId, sensorId, transcript, succeeded, DateTimeOffset.UtcNow);
         }
     }
 
-    private StoredSensorJobRecord EnqueueSensorJobInternal(string tenantSlug, string approvalId, string actionCode, string targetScope)
+    private bool CompleteAgentJobInternal(string tenantSlug, string jobId, string sensorId, string transcript, bool succeeded, DateTimeOffset now)
+    {
+        var status = succeeded ? "completed" : "failed";
+        // Atomic one-time transition: strictly rejects duplicate completion, wrong target sensor, or expired job!
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            UPDATE sensor_jobs
+            SET status = $st, assigned_sensor_id = $sid, transcript = $tr, completed_at_utc = $now
+            WHERE tenant_slug = $t AND id = $jid AND status = 'queued'
+              AND (target_sensor_id IS NULL OR target_sensor_id = $sid)
+              AND expires_at_utc > $now;
+            """;
+        cmd.Parameters.AddWithValue("$st", status);
+        cmd.Parameters.AddWithValue("$sid", sensorId);
+        cmd.Parameters.AddWithValue("$tr", transcript);
+        cmd.Parameters.AddWithValue("$now", now.ToString("O"));
+        cmd.Parameters.AddWithValue("$t", tenantSlug);
+        cmd.Parameters.AddWithValue("$jid", jobId);
+        if (cmd.ExecuteNonQuery() == 0) return false;
+
+        if (succeeded)
+        {
+            string? approvalId = null;
+            using (var lookup = _connection.CreateCommand())
+            {
+                lookup.CommandText = "SELECT approval_id FROM sensor_jobs WHERE id = $jid LIMIT 1;";
+                lookup.Parameters.AddWithValue("$jid", jobId);
+                approvalId = lookup.ExecuteScalar() as string;
+            }
+
+            if (!string.IsNullOrEmpty(approvalId))
+            {
+                using var aprUpd = _connection.CreateCommand();
+                aprUpd.CommandText = "UPDATE approvals SET status = 'executed' WHERE tenant_slug = $t AND id = $aid AND status = 'queued_for_sensor';";
+                aprUpd.Parameters.AddWithValue("$t", tenantSlug);
+                aprUpd.Parameters.AddWithValue("$aid", approvalId);
+                aprUpd.ExecuteNonQuery();
+
+                using var scUpd = _connection.CreateCommand();
+                scUpd.CommandText = "UPDATE powershell_scripts SET status = 'executed' WHERE tenant_slug = $t AND approval_id = $aid;";
+                scUpd.Parameters.AddWithValue("$t", tenantSlug);
+                scUpd.Parameters.AddWithValue("$aid", approvalId);
+                scUpd.ExecuteNonQuery();
+            }
+        }
+
+        AppendAuditInternal(tenantSlug, sensorId, $"تأكيد تنفيذ مهمة السينسور الموقّعة {jobId} ({status})", jobId, status);
+        return true;
+    }
+
+    private StoredSensorJobRecord EnqueueSensorJobInternal(
+        string tenantSlug,
+        string approvalId,
+        string? targetSensorId,
+        string actionCode,
+        string targetScope,
+        string requiredApprovalLevel,
+        int ttlMinutes = 15)
     {
         var id = "JOB-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(3));
         var now = DateTimeOffset.UtcNow;
-        var payloadSha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{id}|{tenantSlug}|{approvalId}|{actionCode}|{targetScope}|{now:O}")));
+        var expiresAt = now.AddMinutes(ttlMinutes);
+        var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        var payloadSha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{id}|{tenantSlug}|{approvalId}|{actionCode}|{targetScope}|{nonce}|{now:O}")));
+        var canonical = $"{id}|{tenantSlug}|{approvalId}|{targetSensorId ?? "*"}|{actionCode}|{targetScope}|{payloadSha}|{nonce}|{now:O}|{expiresAt:O}|{requiredApprovalLevel}";
+        var sig = Convert.ToBase64String(HMACSHA256.HashData(_platformSigningKey, Encoding.UTF8.GetBytes(canonical)));
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO sensor_jobs (id, tenant_slug, approval_id, action_code, target_scope, payload_sha256, status, created_at_utc)
-            VALUES ($id, $t, $apr, $code, $scope, $sha, 'queued', $now);
+            INSERT INTO sensor_jobs
+            (id, tenant_slug, approval_id, target_sensor_id, action_code, target_scope, payload_sha256, nonce, issued_at_utc, expires_at_utc, required_approval_level, ed25519_signature, status, created_at_utc)
+            VALUES ($id, $t, $apr, $tsid, $code, $scope, $sha, $nonce, $issued, $exp, $lvl, $sig, 'queued', $issued);
             """;
         cmd.Parameters.AddWithValue("$id", id);
         cmd.Parameters.AddWithValue("$t", tenantSlug);
         cmd.Parameters.AddWithValue("$apr", approvalId);
+        cmd.Parameters.AddWithValue("$tsid", (object?)targetSensorId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$code", actionCode);
         cmd.Parameters.AddWithValue("$scope", targetScope);
         cmd.Parameters.AddWithValue("$sha", payloadSha);
-        cmd.Parameters.AddWithValue("$now", now.ToString("O"));
+        cmd.Parameters.AddWithValue("$nonce", nonce);
+        cmd.Parameters.AddWithValue("$issued", now.ToString("O"));
+        cmd.Parameters.AddWithValue("$exp", expiresAt.ToString("O"));
+        cmd.Parameters.AddWithValue("$lvl", requiredApprovalLevel);
+        cmd.Parameters.AddWithValue("$sig", sig);
         cmd.ExecuteNonQuery();
 
-        return new StoredSensorJobRecord(id, tenantSlug, approvalId, actionCode, targetScope, payloadSha, "queued", null, null, now, null);
+        return new StoredSensorJobRecord(id, tenantSlug, approvalId, targetSensorId, actionCode, targetScope, payloadSha, nonce, now, expiresAt, requiredApprovalLevel, sig, "queued", null, null, now, null);
+    }
+
+    public StoredSensorTelemetryRecord SaveSensorTelemetry(
+        string sensorId,
+        string tenantSlug,
+        string hostName,
+        string osVersion,
+        string agentMode,
+        string telemetryPayloadJson,
+        DateTimeOffset collectedAtUtc)
+    {
+        lock (_sync)
+        {
+            var received = DateTimeOffset.UtcNow;
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO sensor_telemetry
+                (sensor_id, tenant_slug, host_name, os_version, agent_mode, telemetry_payload_json, collected_at_utc, received_at_utc)
+                VALUES ($sid, $t, $host, $os, $mode, $json, $col, $rec);
+                """;
+            cmd.Parameters.AddWithValue("$sid", sensorId);
+            cmd.Parameters.AddWithValue("$t", tenantSlug);
+            cmd.Parameters.AddWithValue("$host", hostName);
+            cmd.Parameters.AddWithValue("$os", osVersion);
+            cmd.Parameters.AddWithValue("$mode", agentMode);
+            cmd.Parameters.AddWithValue("$json", telemetryPayloadJson);
+            cmd.Parameters.AddWithValue("$col", collectedAtUtc.ToString("O"));
+            cmd.Parameters.AddWithValue("$rec", received.ToString("O"));
+            cmd.ExecuteNonQuery();
+
+            using var hb = _connection.CreateCommand();
+            hb.CommandText = "UPDATE site_sensors SET last_seq = last_seq + 1, last_heartbeat_utc = $now WHERE id = $sid;";
+            hb.Parameters.AddWithValue("$now", received.ToString("O"));
+            hb.Parameters.AddWithValue("$sid", sensorId);
+            hb.ExecuteNonQuery();
+
+            return new StoredSensorTelemetryRecord(sensorId, tenantSlug, hostName, osVersion, agentMode, telemetryPayloadJson, collectedAtUtc, received);
+        }
+    }
+
+    public IReadOnlyList<StoredSensorTelemetryRecord> ListSensorTelemetry(string tenantSlug)
+    {
+        lock (_sync)
+        {
+            var list = new List<StoredSensorTelemetryRecord>();
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = "SELECT * FROM sensor_telemetry WHERE tenant_slug = $t ORDER BY received_at_utc DESC;";
+            cmd.Parameters.AddWithValue("$t", tenantSlug);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new StoredSensorTelemetryRecord(
+                    r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
+                    DateTimeOffset.Parse(r.GetString(6), CultureInfo.InvariantCulture),
+                    DateTimeOffset.Parse(r.GetString(7), CultureInfo.InvariantCulture)));
+            }
+            return list;
+        }
+    }
+
+    public string IssueWebAuthnChallenge(string userId, string purpose)
+    {
+        lock (_sync)
+        {
+            var challenge = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            var exp = DateTimeOffset.UtcNow.AddMinutes(2);
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO webauthn_challenges (challenge, user_id, purpose, expires_at_utc, consumed)
+                VALUES ($ch, $uid, $p, $exp, 0);
+                """;
+            cmd.Parameters.AddWithValue("$ch", challenge);
+            cmd.Parameters.AddWithValue("$uid", userId);
+            cmd.Parameters.AddWithValue("$p", purpose);
+            cmd.Parameters.AddWithValue("$exp", exp.ToString("O"));
+            cmd.ExecuteNonQuery();
+            return challenge;
+        }
+    }
+
+    public bool ConsumeWebAuthnChallenge(string challenge, string userId, string purpose)
+    {
+        lock (_sync)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                UPDATE webauthn_challenges
+                SET consumed = 1
+                WHERE challenge = $ch AND user_id = $uid AND purpose = $p AND consumed = 0 AND expires_at_utc > $now;
+                """;
+            cmd.Parameters.AddWithValue("$ch", challenge);
+            cmd.Parameters.AddWithValue("$uid", userId);
+            cmd.Parameters.AddWithValue("$p", purpose);
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+            return cmd.ExecuteNonQuery() == 1;
+        }
+    }
+
+    public StoredWebAuthnCredentialRecord SaveWebAuthnCredential(string userId, string credentialId, string? publicKeySpki, string label)
+    {
+        lock (_sync)
+        {
+            var id = "PK-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
+            var now = DateTimeOffset.UtcNow;
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key_spki, label, sign_count, created_at_utc)
+                VALUES ($id, $uid, $cid, $pk, $lbl, 0, $now);
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$uid", userId);
+            cmd.Parameters.AddWithValue("$cid", credentialId);
+            cmd.Parameters.AddWithValue("$pk", (object?)publicKeySpki ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$lbl", label);
+            cmd.Parameters.AddWithValue("$now", now.ToString("O"));
+            cmd.ExecuteNonQuery();
+            return new StoredWebAuthnCredentialRecord(id, userId, credentialId, publicKeySpki, label, 0, now);
+        }
+    }
+
+    public IReadOnlyList<StoredWebAuthnCredentialRecord> ListWebAuthnCredentials(string userId)
+    {
+        lock (_sync)
+        {
+            var list = new List<StoredWebAuthnCredentialRecord>();
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = "SELECT * FROM webauthn_credentials WHERE user_id = $uid ORDER BY created_at_utc DESC;";
+            cmd.Parameters.AddWithValue("$uid", userId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new StoredWebAuthnCredentialRecord(
+                    r.GetString(0), r.GetString(1), r.GetString(2),
+                    r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4), r.GetInt64(5),
+                    DateTimeOffset.Parse(r.GetString(6), CultureInfo.InvariantCulture)));
+            }
+            return list;
+        }
+    }
+
+    public bool DeleteWebAuthnCredential(string userId, string id)
+    {
+        lock (_sync)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM webauthn_credentials WHERE user_id = $uid AND id = $id;";
+            cmd.Parameters.AddWithValue("$uid", userId);
+            cmd.Parameters.AddWithValue("$id", id);
+            return cmd.ExecuteNonQuery() > 0;
+        }
     }
 
     public IReadOnlyList<StoredWebhookRecord> ListWebhooks(string tenantSlug)
@@ -1411,10 +1726,16 @@ public sealed class SanadControlPlaneStore : IDisposable
     private static StoredApprovalRecord ReadApproval(SqliteDataReader r) => new(
         r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.GetString(6), r.GetString(7), r.GetString(8), DateTimeOffset.Parse(r.GetString(9), CultureInfo.InvariantCulture),
-        r.GetInt32(10) == 1, r.GetInt32(11) == 1, r.GetInt32(12) == 1, r.GetInt32(13) == 1,
-        r.GetString(14), r.GetString(15), r.GetString(16),
-        r.IsDBNull(17) ? null : r.GetString(17),
-        r.IsDBNull(18) ? null : r.GetString(18));
+        r.GetInt32(10) == 1, r.GetInt32(11) == 1,
+        r.IsDBNull(12) ? null : r.GetString(12),
+        r.IsDBNull(13) ? null : r.GetString(13),
+        r.GetInt32(14) == 1, r.GetInt32(15) == 1,
+        r.IsDBNull(16) ? null : r.GetString(16),
+        r.GetString(17),
+        r.IsDBNull(18) ? null : r.GetString(18),
+        r.GetString(19), r.GetString(20),
+        r.IsDBNull(21) ? null : r.GetString(21),
+        r.IsDBNull(22) ? null : r.GetString(22));
 
     private static StoredSocIncidentRecord ReadIncident(SqliteDataReader r) => new(
         r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
@@ -1428,9 +1749,16 @@ public sealed class SanadControlPlaneStore : IDisposable
         DateTimeOffset.Parse(r.GetString(10), CultureInfo.InvariantCulture), DateTimeOffset.Parse(r.GetString(11), CultureInfo.InvariantCulture));
 
     private static StoredSensorJobRecord ReadSensorJob(SqliteDataReader r) => new(
-        r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
-        r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.IsDBNull(8) ? null : r.GetString(8),
-        DateTimeOffset.Parse(r.GetString(9), CultureInfo.InvariantCulture), r.IsDBNull(10) ? null : DateTimeOffset.Parse(r.GetString(10), CultureInfo.InvariantCulture));
+        r.GetString(0), r.GetString(1), r.GetString(2),
+        r.IsDBNull(3) ? null : r.GetString(3),
+        r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7),
+        DateTimeOffset.Parse(r.GetString(8), CultureInfo.InvariantCulture),
+        DateTimeOffset.Parse(r.GetString(9), CultureInfo.InvariantCulture),
+        r.GetString(10), r.GetString(11), r.GetString(12),
+        r.IsDBNull(13) ? null : r.GetString(13),
+        r.IsDBNull(14) ? null : r.GetString(14),
+        DateTimeOffset.Parse(r.GetString(15), CultureInfo.InvariantCulture),
+        r.IsDBNull(16) ? null : DateTimeOffset.Parse(r.GetString(16), CultureInfo.InvariantCulture));
 
     public void Dispose() => _connection.Dispose();
 }

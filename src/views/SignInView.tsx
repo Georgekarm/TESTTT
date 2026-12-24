@@ -117,21 +117,21 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
   return (
     <div className="min-h-screen bg-auth-topography text-white flex flex-col justify-between p-4 sm:p-8">
       {/* Top Bar */}
-      <div className="max-w-7xl w-full mx-auto flex items-center justify-between">
+      <div className="max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
         <Link href="/">
           <SanadLogo size="md" variant="light-on-dark" lang={lang} />
         </Link>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setLang(isAr ? "en" : "ar")}
-            className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold cursor-pointer transition"
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold cursor-pointer transition"
           >
             {isAr ? "English" : "العربية"}
           </button>
           <Link
             href="/"
-            className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold transition"
+            className="min-h-[44px] inline-flex items-center px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold transition"
           >
             {isAr ? "الرئيسية" : "Home"}
           </Link>
@@ -139,10 +139,10 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
       </div>
 
       {/* Main Split Grid — Preserving Original Cream Card + Dark Lapis Narrative */}
-      <div className="max-w-6xl w-full mx-auto my-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-        {/* Left Card Column */}
-        <div className="lg:col-span-5 order-2 lg:order-1">
-          <div className="rounded-3xl bg-[#FAF8F4] text-[#141726] p-7 sm:p-9 shadow-2xl border border-[#E6E0D4] space-y-5">
+      <div className="max-w-6xl w-full mx-auto my-6 sm:my-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+        {/* Left Card Column — Form First on Mobile */}
+        <div className="lg:col-span-5 order-1">
+          <div className="rounded-3xl bg-[#FAF8F4] text-[#141726] p-5 sm:p-8 shadow-2xl border border-[#E6E0D4] space-y-5">
             <div>
               <h1 className="font-display text-2xl sm:text-3xl font-bold">
                 {isAr ? "تسجيل الدخول الآمن" : "Secure Sign In"}
@@ -279,7 +279,7 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
               <button
                 type="submit"
                 disabled={submitting || lockoutSeconds > 0}
-                className="w-full py-3 rounded-xl bg-[#151E4D] hover:bg-[#2440C9] disabled:opacity-45 text-white font-bold text-sm transition cursor-pointer"
+                className="w-full min-h-[48px] py-3 rounded-xl bg-[#151E4D] hover:bg-[#2440C9] disabled:opacity-45 text-white font-bold text-sm transition cursor-pointer"
               >
                 {lockoutSeconds > 0
                   ? isAr
@@ -313,16 +313,16 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
         </div>
 
         {/* Right Info Column — Exact Original Lapis Narrative */}
-        <div className="lg:col-span-7 order-1 lg:order-2 space-y-6">
+        <div className="lg:col-span-7 order-2 space-y-5 sm:space-y-6">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 border border-white/15 text-[#D7E0FF]">
-            <Compass className="w-3.5 h-3.5 text-[#E08256]" />
+            <Compass className="w-3.5 h-3.5 text-[#E08256] shrink-0" />
             <span>
               {isAr
                 ? "حماية بمعايير OWASP ASVS و NIST SP 800-63B"
                 : "Hardened to OWASP ASVS & NIST SP 800-63B"}
             </span>
           </div>
-          <h2 className="font-display text-4xl sm:text-5xl font-bold leading-tight">
+          <h2 className="font-display text-3xl sm:text-5xl font-bold leading-tight">
             {isAr ? (
               <>
                 دخول محصّن ضد الاختراق.
@@ -367,7 +367,7 @@ export function SignInView({ onAuthenticated }: SignInViewProps) {
       </div>
 
       {/* Footer */}
-      <div className="max-w-7xl w-full mx-auto flex items-center justify-between text-xs text-[#7E84A3]">
+      <div className="max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-[#7E84A3]">
         <span>© 2026 {isAr ? "سَنَد" : "Sanad"}</span>
         <span>scrypt • OWASP ASVS • RFC 6238 TOTP • Zero LocalStorage</span>
       </div>

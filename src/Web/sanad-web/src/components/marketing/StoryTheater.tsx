@@ -1,8 +1,6 @@
-
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  AlertOctagon,
   Calculator,
   CheckCircle2,
   ChevronLeft,
@@ -13,7 +11,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -25,8 +22,11 @@ interface HazardSpot {
   titleEn: string;
   riskWeight: number;
   floorAr: string;
+  floorEn: string;
   detailAr: string;
+  detailEn: string;
   fixAr: string;
+  fixEn: string;
 }
 
 const STORY_HAZARDS: HazardSpot[] = [
@@ -36,8 +36,11 @@ const STORY_HAZARDS: HazardSpot[] = [
     titleEn: "Any-Any Firewall Policy + Exposed WAN RDP 3389",
     riskWeight: 12,
     floorAr: "الطابق الأرضي • جدار الشبكة FortiGate",
+    floorEn: "Ground Floor • FortiGate Perimeter Firewall",
     detailAr: "القاعدة المؤقتة #14 مفتوحة بدون IPS وتسمح بفحص بورت 3389 من خارج الشركة.",
+    detailEn: "Temporary policy #14 runs without IPS and exposes RDP port 3389 externally.",
     fixAr: "أخذ نسخة مشفرة بالخزنة ثم تعطيل القاعدة #14 ببصمة كريم ومنى.",
+    fixEn: "Capture an encrypted vault snapshot, then disable policy #14 via Karim & Mona's Passkeys.",
   },
   {
     id: "veeam",
@@ -45,8 +48,11 @@ const STORY_HAZARDS: HazardSpot[] = [
     titleEn: "Veeam Backup Stale 5 Days & Domain-Joined",
     riskWeight: 11,
     floorAr: "الطابق الأرضي • خزنة الباك أب",
+    floorEn: "Ground Floor • Backup Vault Rack",
     detailAr: "فشل صامت (Event ID 190) وسيرفر الباك أب عضو في نفس الدومين فيتشفّر مع الشبكة.",
+    detailEn: "Silent failure (Event ID 190) on a domain-joined backup server exposed to ransomware.",
     fixAr: "تطبيق سياسة عزل سيرفر الباك أب وإغلاق RDP عليه واستئناف النسخ اليومي.",
+    fixEn: "Enforce backup server isolation policy, close RDP, and resume verified daily snapshots.",
   },
   {
     id: "ahmed",
@@ -54,8 +60,11 @@ const STORY_HAZARDS: HazardSpot[] = [
     titleEn: "Ex-Employee Ahmed Samir Account Active 92 Days",
     riskWeight: 9,
     floorAr: "الطابق الثاني • قسم الحسابات",
+    floorEn: "Floor 2 • Finance Department",
     detailAr: "غادر الشركة منذ 3 أشهر لكن حسابه ما زال مفعلاً في Active Directory و VPN.",
+    detailEn: "Left the company 3 months ago, yet his AD account and SSL-VPN access remain enabled.",
     fixAr: "تنفيذ بروتوكول Offboard الموقّع: تعطيل الحساب وسحب المجموعات ونقله لـ Quarantine.",
+    fixEn: "Run signed Offboard protocol: disable account, revoke VPN/groups, and move to Quarantine.",
   },
   {
     id: "rogue",
@@ -63,8 +72,11 @@ const STORY_HAZARDS: HazardSpot[] = [
     titleEn: "Rogue Laptop on Switch Port Gi0/14 (LLMNR)",
     riskWeight: 8,
     floorAr: "الطابق الثاني • سويتش صالة الموظفين",
+    floorEn: "Floor 2 • Staff Floor Switch",
     detailAr: "لابتوب غير منضم للدومين يرسل استجابات LLMNR لالتقاط هاشات كلمات المرور.",
+    detailEn: "Unmanaged laptop answering LLMNR queries to harvest local credential hashes.",
     fixAr: "عزل الجهاز وحظر بروتوكول LLMNR عبر قالب GPO المعتمد.",
+    fixEn: "Quarantine the rogue endpoint and block LLMNR company-wide via approved GPO template.",
   },
 ];
 
@@ -80,11 +92,14 @@ interface StoryScene {
   narrativeAr: string;
   narrativeEn: string;
   karimBubbleAr: string;
+  karimBubbleEn: string;
   tarekBubbleAr: string;
+  tarekBubbleEn: string;
   activeRiskPct: number;
   remediatedPct: number;
   resiliencePct: number;
   formulaNoteAr: string;
+  formulaNoteEn: string;
 }
 
 const SCENES: StoryScene[] = [
@@ -102,11 +117,14 @@ const SCENES: StoryScene[] = [
     narrativeEn:
       "On Floor 3, CEO Tarek assumes buying a firewall equals safety. On Floor 1, IT engineer Karim juggles daily tickets across 1,240 AD objects.",
     karimBubbleAr: "عندي ١٤ تذكرة طابعات وإيميلات.. مفيش وقت أراجع ١٢٤٠ حساب يدوياً!",
+    karimBubbleEn: "14 printer and email tickets today—no time to audit 1,240 accounts manually!",
     tarekBubbleAr: "إحنا دافعين تراخيص، أكيد الشبكة متأمنة ١٠٠٪ صح؟",
+    tarekBubbleEn: "We paid for security licenses—our network is 100% safe, right?",
     activeRiskPct: 60,
     remediatedPct: 25,
     resiliencePct: 40,
     formulaNoteAr: "قبل الفحص: لا أحد يعرف النسبة الحقيقية للخطر المكشوف داخل المبنى",
+    formulaNoteEn: "Before scanning: nobody knows the real percentage of exposed risk inside HQ",
   },
   {
     id: 2,
@@ -122,11 +140,14 @@ const SCENES: StoryScene[] = [
     narrativeEn:
       "Click any red hazard inside the building: Ahmed's 92-day stale VPN (-9%), rogue laptop on Gi0/14 (-8%), exposed RDP Any-Any (-12%), and 5-day failed Veeam backup (-11%).",
     karimBubbleAr: "لو قفلت سياسة قديمة غلط ممكن أوقّف سيستم الحسابات!",
+    karimBubbleEn: "If I change an old policy blindly, I might break the accounting app!",
     tarekBubbleAr: "الشغل ماشي عادي.. مفيش أي إنذار طالع قدامي.",
+    tarekBubbleEn: "Operations look normal—I don't see any warning on my screen.",
     activeRiskPct: 60,
     remediatedPct: 25,
     resiliencePct: 40,
     formulaNoteAr: "مجموع نقاط الخطر المفتوحة = 12 + 11 + 9 + 8 + (20 باقي الفحوصات) = 60% خطر",
+    formulaNoteEn: "Open risk weights = 12 + 11 + 9 + 8 + (20 other checks) = 60% active risk",
   },
   {
     id: 3,
@@ -140,13 +161,16 @@ const SCENES: StoryScene[] = [
     narrativeAr:
       "المبنى فاضي بالليل. المخترق يدخل عبر بورت RDP المكشوف وحساب أحمد المنسي، يتحرك عبر كابلات الشبكة للطابق الثاني، ويشفّر سيرفر الملفات وسيرفر الباك أب غير المعزول في 42 دقيقة!",
     narrativeEn:
-      "While everyone sleeps, an attacker enters via exposed RDP & Ahmed's stale credentials, moves laterally up the riser, and encrypts files + unisolated backups.",
+      "While everyone sleeps, an attacker enters via exposed RDP & Ahmed's stale credentials, moves laterally up the riser, and encrypts files + unisolated backups in 42 minutes!",
     karimBubbleAr: "تليفون الفجر: السيرفرات اتشفرت وآخر باك أب سليم ضاع!",
+    karimBubbleEn: "3 AM emergency call: servers are encrypted and backups are gone!",
     tarekBubbleAr: "الشركة كلها وقفت الصبح.. إزاي ده حصل وإحنا عندنا فايروول؟!",
+    tarekBubbleEn: "The whole company halted—how did this happen with a firewall?!",
     activeRiskPct: 95,
     remediatedPct: 0,
     resiliencePct: 5,
     formulaNoteAr: "نتيجة ترك 60% خطر مكشوف بدون عزل للنسخ الاحتياطي = توقف تام للأعمال",
+    formulaNoteEn: "Leaving 60% unisolated risk open leads to full business downtime",
   },
   {
     id: 4,
@@ -158,15 +182,18 @@ const SCENES: StoryScene[] = [
     titleAr: "نرجع بالزمن قبل الكارثة: سينسور سَنَد يفحص ٣٣ قاعدة ويحسب كل نسبة بالمللي.",
     titleEn: "Rewind to 09:00 AM: Sanad SiteSensor audits 33 rules and measures exact risk.",
     narrativeAr:
-      "كريم يثبّت SiteSensor الخفيف في ١٥ دقيقة بصلاحية قراءة فقط (بدون Domain Admin). شعاع الفحص يمسح الطوابق الثلاثة ويحسب المعادلة الحتمية: 60% خطر مفتوح، 40% حصانة حالية، مع فحص الأثر الجانبي قبل أي إصلاح.",
+      "كريم يثبّت SiteSensor الخفيف في ١٥ دقيقة بصلاحية قراءة فقط (بدون مشاركة كلمات السر الرئيسية). شعاع الفحص يمسح الطوابق الثلاثة ويحسب المعادلة الحتمية: 60% خطر مفتوح، 40% حصانة حالية، مع فحص الأثر الجانبي قبل أي إصلاح.",
     narrativeEn:
-      "Karim deploys read-only SiteSensor in 15 minutes (zero Domain Admin). The deterministic engine weighs all 33 checks: 60% active risk, 40% baseline immunity.",
+      "Karim deploys read-only SiteSensor in 15 minutes (no master passwords shared). The deterministic engine weighs all 33 checks: 60% active risk, 40% baseline resilience, with full blast-radius checks.",
     karimBubbleAr: "أخيراً! كل ثغرة طالعة بالدليل الخام ووزنها بالضبط ومن غير ما تكسر الطابعات.",
+    karimBubbleEn: "Finally! Every gap has raw proof, exact weight, and zero printer disruption.",
     tarekBubbleAr: "أول مرة أشوف رقم حقيقي مبني على قياس ٣٣ فحص مش كلام نظري.",
+    tarekBubbleEn: "First time I see a real score backed by 33 deterministic checks.",
     activeRiskPct: 60,
     remediatedPct: 25,
     resiliencePct: 40,
     formulaNoteAr: "معادلة سَنَد: الحصانة (40%) = 100% − مجموع أوزان الثغرات الـ 8 المفتوحة (60%)",
+    formulaNoteEn: "Sanad Formula: Resilience (40%) = 100% - sum of 8 open risk weights (60%)",
   },
   {
     id: 5,
@@ -182,11 +209,14 @@ const SCENES: StoryScene[] = [
     narrativeEn:
       "With Karim & Mona's hardware Passkeys, armored shields seal the Firewall (-12%), Backup (-11%), Stale Account (-9%), and Rogue PC (-8%) — slashing risk by 40 points!",
     karimBubbleAr: "وقّعت ببصمتي.. السينسور اتحقق محلياً وقفل الـ ٤ أبواب في ثانية!",
+    karimBubbleEn: "Signed with my Passkey—SiteSensor verified locally and sealed all 4 doors!",
     tarekBubbleAr: "منى اعتمدت القفل التالت، وكل خطوة متسجلة في السجل الجنائي.",
+    tarekBubbleEn: "Mona approved the 3rd lock, and every step is hash-chained in the audit log.",
     activeRiskPct: 20,
     remediatedPct: 75,
     resiliencePct: 80,
     formulaNoteAr: "عولج 40 نقطة إضافية (20 سابقة + 40 الآن = 60 من 80) ← نسبة المعالجة = 75%!",
+    formulaNoteEn: "40 more pts fixed (20 prior + 40 now = 60/80) -> Remediation reaches 75%!",
   },
   {
     id: 6,
@@ -202,15 +232,19 @@ const SCENES: StoryScene[] = [
     narrativeEn:
       "Exploit packets bounce harmlessly off the armored firewall while isolated Veeam backups stay 100% intact. Resilience reaches 92% with 90% of risks remediated.",
     karimBubbleAr: "صحيت الصبح على شبكة هادية وصفر طوارئ.. كله تحت السيطرة ✓",
-    tarekBubbleAr: "الحصانة 92% وعالجنا 90% من المخاطر وجاهزين لأي تفتيش في مصر!",
+    karimBubbleEn: "Woke up to a calm network and zero alerts—everything is under control ✓",
+    tarekBubbleAr: "الحصانة 92% وعالجنا 90% من المخاطر وجاهزين لأي تفتيش!",
+    tarekBubbleEn: "Resilience is 92%, 90% of risks resolved, and ready for any audit!",
     activeRiskPct: 8,
     remediatedPct: 90,
     resiliencePct: 92,
     formulaNoteAr: "القياس النهائي: 72 نقطة خطر عولجت من أصل 80 (90% معالجة) ← الحصانة = 92%",
+    formulaNoteEn: "Final score: 72 of 80 risk pts fixed (90% remediated) -> Resilience = 92%",
   },
 ];
 
 export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
+  const isAr = lang === "ar";
   const [sceneIdx, setSceneIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [progressTick, setProgressTick] = useState(0);
@@ -223,8 +257,6 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
   const selectedHazard =
     STORY_HAZARDS.find((h) => h.id === activeHazardId) ?? STORY_HAZARDS[0];
 
-  // Observe visibility so auto-play only ticks when the user is actually looking at the theater
-  // (Zero wheel hijacking — native page scrolling up/down works 100% naturally!)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
@@ -232,17 +264,15 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
       ([entry]) => {
         setInViewport(entry.isIntersecting);
       },
-      { threshold: 0.35 }
+      { threshold: 0.25 }
     );
     obs.observe(el);
     return () => obs.disconnect();
   }, []);
 
-  // Smooth auto-play cinema progress bar (5.5s per scene, pauses on interactive Scene 5 if not yet sealed)
   useEffect(() => {
     if (!playing || !inViewport) return;
     if (sceneIdx === 4 && !sealedByUser) {
-      // Let user click the Passkey button on Scene 5, or auto-seal after 4s
       const autoSeal = window.setTimeout(() => {
         setSealedByUser(true);
       }, 3600);
@@ -293,61 +323,57 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
     (scene.mood === "passkey_seal" && sealedByUser) ||
     scene.mood === "verified_calm";
 
-  // Live dynamic metrics reflecting exact seal interaction on Scene 5
   const liveRisk =
-    scene.mood === "passkey_seal" && !sealedByUser
-      ? 60
-      : scene.activeRiskPct;
+    scene.mood === "passkey_seal" && !sealedByUser ? 60 : scene.activeRiskPct;
   const liveRemediation =
-    scene.mood === "passkey_seal" && !sealedByUser
-      ? 25
-      : scene.remediatedPct;
+    scene.mood === "passkey_seal" && !sealedByUser ? 25 : scene.remediatedPct;
   const liveResilience =
-    scene.mood === "passkey_seal" && !sealedByUser
-      ? 40
-      : scene.resiliencePct;
+    scene.mood === "passkey_seal" && !sealedByUser ? 40 : scene.resiliencePct;
+
+  const PrevIcon = isAr ? ChevronRight : ChevronLeft;
+  const NextIcon = isAr ? ChevronLeft : ChevronRight;
 
   return (
     <section
       id="story-theater"
       ref={containerRef}
-      className="py-16 px-4 sm:px-8 max-w-7xl mx-auto overflow-x-clip"
-      aria-label={lang === "ar" ? "قصة شركة النيل للتجارة التفاعلية" : "Interactive Story Theater"}
+      className="py-14 sm:py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto overflow-x-clip"
+      aria-label={isAr ? "قصة شركة النيل للتجارة التفاعلية" : "Interactive Story Theater"}
     >
-      {/* Section Framing Header (Eye-comfortable warm contrast before entering the cinema stage) */}
+      {/* Section Framing Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
-        <div>
-          <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[var(--lapis-100)] text-[var(--lapis-600)]">
+        <div className="max-w-3xl">
+          <div className="inline-flex items-center gap-2 text-xs font-bold text-[var(--lapis-600)]">
             <Sparkles className="w-3.5 h-3.5 text-[var(--copper-500)]" />
             <span>
-              {lang === "ar"
+              {isAr
                 ? "مسرح الحكاية التفاعلي • شخصيات ومبنى النيل للتجارة بالأرقام الحقيقية"
-                : "Interactive Cinema Story • Characters, Building & Live Risk Math"}
+                : "Interactive Story Theater • Nile Trading HQ & Live Risk Math"}
             </span>
-          </span>
-          <h2 className="font-display text-2xl sm:text-4xl font-bold text-[var(--text-primary)] mt-2.5">
-            {lang === "ar"
+          </div>
+          <h2 className="font-display text-2xl sm:text-4xl font-bold text-[var(--text-primary)] mt-2 text-balance">
+            {isAr
               ? "شوف إزاي ثغرة منسية بتهدد شركة كاملة… وإزاي سَنَد بيقيسها ويقفلها ببصمتك."
               : "Watch how one forgotten gap threatens a company—and how Sanad measures & seals it."}
           </h2>
         </div>
 
-        {/* Play / Pause & Restart Cinema Controls */}
+        {/* Play / Pause & Restart Controls */}
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setPlaying((p) => !p)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold shadow-sm transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold shadow-sm transition cursor-pointer"
           >
             {playing ? (
               <>
                 <Pause className="w-3.5 h-3.5" />
-                <span>{lang === "ar" ? "إيقاف مؤقت" : "Pause"}</span>
+                <span>{isAr ? "إيقاف مؤقت" : "Pause"}</span>
               </>
             ) : (
               <>
                 <Play className="w-3.5 h-3.5" />
-                <span>{lang === "ar" ? "تشغيل القصة المتحركة" : "Play Animated Story"}</span>
+                <span>{isAr ? "تشغيل القصة المتحركة" : "Play Animated Story"}</span>
               </>
             )}
           </button>
@@ -357,17 +383,222 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
               selectScene(0);
               setPlaying(true);
             }}
-            className="p-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--lapis-600)] transition cursor-pointer"
-            title={lang === "ar" ? "إعادة من المشهد الأول" : "Restart"}
+            aria-label={isAr ? "إعادة من المشهد الأول" : "Restart story from Scene 1"}
+            className="inline-flex items-center justify-center w-11 h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--lapis-600)] transition cursor-pointer"
+            title={isAr ? "إعادة من المشهد الأول" : "Restart"}
           >
             <RotateCcw className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* ================= MAIN FRAMED CINEMA CONTAINER ================= */}
+      {/* ================= MOBILE-NATIVE INTERACTIVE STORY CARD PLAYER (< 768px) ================= */}
       <div
-        className="rounded-3xl border-2 overflow-hidden shadow-2xl transition-colors duration-700"
+        className="md:hidden rounded-3xl border-2 overflow-hidden shadow-xl transition-colors duration-500 text-white"
+        style={{
+          borderColor: isBreachNight ? "#C81E4A" : isDoorsArmored ? "#1A9E6F" : "#2A367A",
+          background: isBreachNight
+            ? "linear-gradient(155deg, #1E0B1A 0%, #10132B 60%, #0B0E22 100%)"
+            : isDoorsArmored
+            ? "linear-gradient(155deg, #0E2331 0%, #10193C 60%, #0C122C 100%)"
+            : "linear-gradient(155deg, #151F52 0%, #0F1638 60%, #0B1028 100%)",
+        }}
+      >
+        {/* Top Compact Mobile Chapter Bar + Progress Line */}
+        <div className="px-4 py-3 bg-black/30 border-b border-white/10 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-white">
+              <Clock className="w-3.5 h-3.5 text-[#E08256] shrink-0" />
+              <span>{isAr ? scene.clockAr : scene.clockEn}</span>
+            </span>
+            <span className="font-mono-tech text-[11px] font-bold text-[#AEB6DC]">
+              {isAr ? `مشهد ${scene.id} / ${SCENES.length}` : `Scene ${scene.id} / ${SCENES.length}`}
+            </span>
+          </div>
+
+          {/* 6 Interactive Story Progress Segments */}
+          <div className="grid grid-cols-6 gap-1.5" role="tablist" aria-label={isAr ? "مشاهد القصة" : "Story scenes"}>
+            {SCENES.map((s, idx) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-label={isAr ? s.shortTabAr : s.shortTabEn}
+                onClick={() => {
+                  selectScene(idx);
+                  setPlaying(false);
+                }}
+                className="h-2 rounded-full bg-white/15 overflow-hidden cursor-pointer"
+              >
+                <span
+                  className="block h-full rounded-full transition-all duration-150"
+                  style={{
+                    width: idx < sceneIdx ? "100%" : idx === sceneIdx ? `${playing ? Math.max(25, progressTick) : 100}%` : "0%",
+                    backgroundColor: isBreachNight ? "#FF5C8A" : isDoorsArmored ? "#36D399" : "#E08256",
+                  }}
+                />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Mobile Story Stage Content */}
+        <div className="p-4 space-y-4">
+          {/* Live Risk vs Resilience Compact 3-Column Strip */}
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-xl bg-[#C81E4A]/22 border border-[#FF5C8A]/35 py-2 px-1.5">
+              <div className="text-[10px] text-[#FFB3C6] font-bold">{isAr ? "الخطر" : "Risk"}</div>
+              <div className="font-display text-lg font-extrabold tabular-nums text-[#FF85A6]">{liveRisk}%</div>
+            </div>
+            <div className="rounded-xl bg-[#1A9E6F]/22 border border-[#36D399]/35 py-2 px-1.5">
+              <div className="text-[10px] text-[#86F5C8] font-bold">{isAr ? "عولج" : "Fixed"}</div>
+              <div className="font-display text-lg font-extrabold tabular-nums text-[#5CE6B5]">{liveRemediation}%</div>
+            </div>
+            <div className="rounded-xl bg-[#3A55E0]/25 border border-[#8095FF]/40 py-2 px-1.5">
+              <div className="text-[10px] text-[#D2DCFF] font-bold">{isAr ? "الحصانة" : "Score"}</div>
+              <div className="font-display text-lg font-extrabold tabular-nums text-white">{liveResilience}%</div>
+            </div>
+          </div>
+
+          {/* Scene Headline + Narrative */}
+          <div className="space-y-2">
+            <h3 className="font-display text-lg font-bold leading-snug text-white">
+              {isAr ? scene.titleAr : scene.titleEn}
+            </h3>
+            <p className="text-xs text-[#D0D5EC] leading-relaxed">
+              {isAr ? scene.narrativeAr : scene.narrativeEn}
+            </p>
+          </div>
+
+          {/* Crisp Readable Dialogue Cards (Replaces microscopic SVG speech bubbles on phones!) */}
+          <div className="grid grid-cols-1 gap-2">
+            <div className="rounded-xl bg-white/[0.07] border border-white/12 px-3 py-2.5 text-xs">
+              <span className="font-bold text-[#93A6FF] block mb-0.5">
+                {isAr ? "طارق (المدير التنفيذي):" : "Tarek (CEO):"}
+              </span>
+              <span className="text-white/95">{isAr ? scene.tarekBubbleAr : scene.tarekBubbleEn}</span>
+            </div>
+            <div className="rounded-xl bg-white/[0.07] border border-white/12 px-3 py-2.5 text-xs">
+              <span className="font-bold text-[#FFB494] block mb-0.5">
+                {isAr ? "كريم (مهندس الـ IT):" : "Karim (IT Engineer):"}
+              </span>
+              <span className="text-white/95">{isAr ? scene.karimBubbleAr : scene.karimBubbleEn}</span>
+            </div>
+          </div>
+
+          {/* Interactive 2x2 Tappable Hazard Chips + Selected Detail */}
+          <div className="rounded-2xl bg-black/30 border border-white/12 p-3 space-y-2.5">
+            <div className="text-[11px] font-bold text-[#AEB6DC]">
+              {isAr ? "اضغط على أي ثغرة لمعرفة وزنها وإصلاحها:" : "Tap any exposure to inspect its weight & fix:"}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {STORY_HAZARDS.map((h) => {
+                const selected = h.id === selectedHazard.id;
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => setActiveHazardId(h.id)}
+                    className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-between gap-1 cursor-pointer transition ${
+                      selected
+                        ? isDoorsArmored
+                          ? "bg-[#1A9E6F] text-white"
+                          : "bg-[#E08256] text-white"
+                        : "bg-white/10 text-[#D0D5EC]"
+                    }`}
+                  >
+                    <span className="truncate">
+                      {h.id === "fw"
+                        ? isAr ? "الفايروول" : "Firewall"
+                        : h.id === "veeam"
+                        ? isAr ? "الباك أب" : "Backups"
+                        : h.id === "ahmed"
+                        ? isAr ? "حساب مغادر" : "Stale AD"
+                        : isAr ? "جهاز غريب" : "Rogue PC"}
+                    </span>
+                    <span className="font-mono-tech shrink-0">
+                      {isDoorsArmored ? `+${h.riskWeight}%` : `-${h.riskWeight}%`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-xs text-[#E3E7F7] leading-relaxed pt-1 border-t border-white/10">
+              <div className="font-bold text-white mb-0.5">
+                {isAr ? selectedHazard.titleAr : selectedHazard.titleEn}
+              </div>
+              {isDoorsArmored
+                ? isAr ? selectedHazard.fixAr : selectedHazard.fixEn
+                : isAr ? selectedHazard.detailAr : selectedHazard.detailEn}
+            </div>
+          </div>
+
+          {/* Interactive Passkey Seal on Scene 5 */}
+          {scene.mood === "passkey_seal" && (
+            <div className="rounded-2xl bg-white/10 border border-[#E08256] p-3.5">
+              {!sealedByUser ? (
+                <button
+                  type="button"
+                  onClick={() => setSealedByUser(true)}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#2440C9] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                >
+                  <Fingerprint className="w-4 h-4 text-[#FFB494] shrink-0" />
+                  <span>{isAr ? "وقّع ببصمة كريم واقفل الـ 4 ثغرات" : "Sign Karim's Passkey & Seal 4 Gaps"}</span>
+                </button>
+              ) : (
+                <div className="text-xs font-bold text-[#86F5C8] flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? "تم إغلاق الـ 4 ثغرات ✓" : "All 4 exposures sealed ✓"}</span>
+                  </span>
+                  <button type="button" onClick={() => selectScene(5)} className="underline text-white cursor-pointer">
+                    {isAr ? "النتيجة ←" : "Result →"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Thumb-Zone Prev / Next Navigation */}
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => {
+                selectScene(Math.max(0, sceneIdx - 1));
+                setPlaying(false);
+              }}
+              disabled={sceneIdx === 0}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl bg-white/10 disabled:opacity-35 text-xs font-bold cursor-pointer"
+            >
+              <PrevIcon className="w-4 h-4" />
+              <span>{isAr ? "السابق" : "Previous"}</span>
+            </button>
+            {sceneIdx < SCENES.length - 1 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  selectScene(sceneIdx + 1);
+                  setPlaying(false);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl bg-[#E08256] text-white text-xs font-bold cursor-pointer"
+              >
+                <span>{isAr ? "المشهد التالي" : "Next Scene"}</span>
+                <NextIcon className="w-4 h-4" />
+              </button>
+            ) : (
+              <Link
+                href="/t/nile-trading/today"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-xl bg-[#1A9E6F] text-white text-xs font-bold"
+              >
+                <span>{isAr ? "جرّب المنصة" : "Try Console"}</span>
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ================= TABLET & DESKTOP FRAMED CINEMA CONTAINER (md:block) ================= */}
+      <div
+        className="hidden md:block rounded-3xl border-2 overflow-hidden shadow-2xl transition-colors duration-700"
         style={{
           borderColor: isBreachNight
             ? "#C81E4A"
@@ -381,9 +612,9 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
             : "linear-gradient(155deg, #151F52 0%, #0F1638 55%, #0B1028 100%)",
         }}
       >
-        {/* Top 6-Chapter Interactive Scrubber Bar */}
-        <div className="bg-black/25 border-b border-white/10 px-4 sm:px-6 py-3.5">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        {/* Top 6-Chapter Interactive Scrubber Bar (Smooth Horizontal Rail on Tablet, 6-Col Grid on Desktop) */}
+        <div className="bg-black/25 border-b border-white/10 px-4 lg:px-6 py-3.5">
+          <div className="flex lg:grid lg:grid-cols-6 gap-2 overflow-x-auto lg:overflow-visible no-scrollbar">
             {SCENES.map((s, idx) => {
               const active = idx === sceneIdx;
               const done = idx < sceneIdx;
@@ -395,7 +626,7 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                     selectScene(idx);
                     setPlaying(false);
                   }}
-                  className={`relative overflow-hidden text-start px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  className={`relative overflow-hidden text-start px-3 py-2.5 min-h-[48px] min-w-[148px] lg:min-w-0 shrink-0 lg:shrink rounded-xl border text-xs font-bold transition cursor-pointer ${
                     active
                       ? "bg-white/14 border-[#E08256] text-white shadow-md"
                       : done
@@ -403,13 +634,10 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                       : "bg-white/[0.03] border-white/10 text-[#8F96BC] hover:text-white"
                   }`}
                 >
-                  <div className="truncate">
-                    {lang === "ar" ? s.shortTabAr : s.shortTabEn}
+                  <div className="truncate">{isAr ? s.shortTabAr : s.shortTabEn}</div>
+                  <div className="text-[10px] font-mono-tech opacity-80 mt-0.5 truncate">
+                    {isAr ? s.clockAr : s.clockEn}
                   </div>
-                  <div className="text-[10px] font-mono-tech opacity-80 mt-0.5">
-                    {lang === "ar" ? s.clockAr : s.clockEn}
-                  </div>
-                  {/* Smooth Cinema Progress Fill Bar */}
                   {active && playing && (
                     <div
                       className="absolute bottom-0 start-0 h-1 bg-[#E08256] transition-all duration-100"
@@ -422,16 +650,16 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
           </div>
         </div>
 
-        {/* Center Stage Grid: 2.5D Architectural Building & Characters (7 cols) + Story & Live Math HUD (5 cols) */}
-        <div className="p-5 sm:p-7 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-7 items-center">
-          {/* ================= 2.5D ARCHITECTURAL CUTAWAY BUILDING + ILLUSTRATED CHARACTERS (7 COLS) ================= */}
+        {/* Center Stage Grid */}
+        <div className="p-5 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-center">
+          {/* 2.5D ARCHITECTURAL CUTAWAY BUILDING + ILLUSTRATED CHARACTERS (7 COLS) */}
           <div className="lg:col-span-7 space-y-3">
             <div className="relative rounded-2xl border border-white/15 bg-[#0A0F26]/90 p-3 sm:p-4 shadow-inner overflow-hidden">
-              {/* Top Floating Clock & Live Status Strip inside Canvas */}
+              {/* Top Clock & Live Status Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-white/10 text-xs">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-white font-bold">
                   <Clock className="w-3.5 h-3.5 text-[#E08256]" />
-                  <span>{lang === "ar" ? scene.clockAr : scene.clockEn}</span>
+                  <span>{isAr ? scene.clockAr : scene.clockEn}</span>
                 </span>
 
                 <span
@@ -450,24 +678,35 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   }}
                 >
                   {isBreachNight
-                    ? "⚠️ اختراق فدية نشط عبر البورت المفتوح!"
+                    ? isAr
+                      ? "اختراق فدية نشط عبر البورت المفتوح!"
+                      : "Active ransomware breach via open port!"
                     : isDoorsArmored
-                    ? "🛡️ الأقفال الثلاثة مفعّلة • الأبواب الأربعة مؤمّنة"
+                    ? isAr
+                      ? "الأقفال الثلاثة مفعّلة • الأبواب الأربعة مؤمّنة"
+                      : "3 cryptographic locks active • All 4 doors sealed"
                     : isSensorInstalled
-                    ? "📡 سينسور سَنَد يمسح الطوابق ويقيس الأوزان"
-                    : "🏢 مبنى شركة النيل للتجارة (مقطع معماري حي)"}
+                    ? isAr
+                      ? "سينسور سَنَد يمسح الطوابق ويقيس الأوزان"
+                      : "Sanad SiteSensor scanning floors & weighing risks"
+                    : isAr
+                      ? "مبنى شركة النيل للتجارة (مقطع معماري حي)"
+                      : "Nile Trading HQ (Live Architectural Cutaway)"}
                 </span>
               </div>
 
-              {/* RICH ARCHITECTURAL CUTAWAY SVG WITH ILLUSTRATED CHARACTERS */}
+              {/* ARCHITECTURAL CUTAWAY SVG — 100% BILINGUAL LABELS */}
               <svg
                 viewBox="0 0 860 520"
                 className="w-full h-auto select-none block"
                 role="img"
-                aria-label="مبنى شركة النيل للتجارة وشخصيات القصة"
+                aria-label={
+                  isAr
+                    ? "مبنى شركة النيل للتجارة وشخصيات القصة"
+                    : "Nile Trading HQ cutaway building and characters"
+                }
               >
                 <defs>
-                  {/* Warm Lit Office Room Gradients */}
                   <linearGradient id="roomFloor3" x1="0" y1="0" x2="1" y2="1">
                     <stop offset="0%" stopColor={isBreachNight ? "#3A1228" : "#1F2B64"} />
                     <stop offset="100%" stopColor={isBreachNight ? "#1E0B18" : "#151D48"} />
@@ -487,7 +726,6 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   </linearGradient>
                 </defs>
 
-                {/* Sky / Stars / Moon or Sun Indicator */}
                 {isBreachNight || scene.mood === "verified_calm" ? (
                   <g>
                     <circle cx="72" cy="54" r="18" fill="#F6E5B8" opacity="0.88" />
@@ -502,22 +740,13 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   </g>
                 )}
 
-                {/* ================= BUILDING EXTERIOR ARCHITECTURAL SHELL ================= */}
-                {/* Ground Foundation Plaza */}
                 <rect x="20" y="492" width="820" height="14" rx="6" fill="#1F295C" />
-                {/* Building Roof Pediment & Sign */}
-                <path
-                  d="M195,46 L815,46 L828,66 L182,66 Z"
-                  fill="#28367A"
-                  stroke="#6D83F2"
-                  strokeWidth="1.5"
-                />
+                <path d="M195,46 L815,46 L828,66 L182,66 Z" fill="#28367A" stroke="#6D83F2" strokeWidth="1.5" />
                 <rect x="415" y="22" width="185" height="26" rx="8" fill="#2440C9" stroke="#93A6FF" strokeWidth="1.4" />
                 <text x="507" y="39" textAnchor="middle" fill="#FFFFFF" fontSize="12" fontWeight="700">
-                  شركة النيل للتجارة • HQ
+                  {isAr ? "شركة النيل للتجارة • HQ" : "Nile Trading • HQ"}
                 </text>
 
-                {/* Main Building Outer Frame (x=192..818, y=66..492) */}
                 <rect
                   x="192"
                   y="66"
@@ -529,7 +758,6 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   strokeWidth="3"
                 />
 
-                {/* Outer Armored Shield Dome when Passkey Sealed */}
                 {isDoorsArmored && (
                   <rect
                     x="184"
@@ -545,72 +773,51 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   />
                 )}
 
-                {/* Vertical Network Riser Shaft connecting Floor 1 -> Floor 2 -> Floor 3 (x=766..806) */}
                 <rect x="768" y="74" width="38" height="410" fill="#0B1028" stroke="#2D3A7E" />
                 <line
                   x1="787"
                   y1="455"
                   x2="787"
                   y2="115"
-                  stroke={
-                    isBreachNight
-                      ? "#FF3B6B"
-                      : isDoorsArmored
-                      ? "#36D399"
-                      : "#5B73F0"
-                  }
+                  stroke={isBreachNight ? "#FF3B6B" : isDoorsArmored ? "#36D399" : "#5B73F0"}
                   strokeWidth="3.5"
                   strokeDasharray="7 5"
                   className="animate-packet-flow"
                 />
 
-                {/* ========================================================================= */}
-                {/* FLOOR 3 (TOP): EXECUTIVE OFFICE & CHARACTER "طارق (CEO)" (y=74..204)      */}
-                {/* ========================================================================= */}
-                <rect
-                  x="202"
-                  y="74"
-                  width="558"
-                  height="128"
-                  rx="4"
-                  fill="url(#roomFloor3)"
-                  stroke="#32418C"
-                />
-                {/* Floor Label Pill */}
-                <rect x="642" y="82" width="110" height="22" rx="6" fill="#0D1333" opacity="0.85" />
-                <text x="697" y="97" textAnchor="middle" fill="#B9C3F5" fontSize="10.5" fontWeight="700">
-                  الطابق ٣ • الإدارة
+                {/* FLOOR 3: EXECUTIVE OFFICE */}
+                <rect x="202" y="74" width="558" height="128" rx="4" fill="url(#roomFloor3)" stroke="#32418C" />
+                <rect x="630" y="82" width="122" height="22" rx="6" fill="#0D1333" opacity="0.85" />
+                <text x="691" y="97" textAnchor="middle" fill="#B9C3F5" fontSize="10.5" fontWeight="700">
+                  {isAr ? "الطابق ٣ • الإدارة" : "Floor 3 • Executive"}
                 </text>
 
-                {/* Panoramic Office Window & Wall Frame */}
                 <rect x="220" y="88" width="128" height="68" rx="6" fill="#121A42" stroke="#3F51A8" />
                 <line x1="284" y1="88" x2="284" y2="156" stroke="#3F51A8" />
-                {/* Wall Executive KPI Screen */}
                 <rect
                   x="372"
                   y="88"
-                  width="115"
+                  width="124"
                   height="62"
                   rx="7"
                   fill={isBreachNight ? "#4A0E25" : isDoorsArmored ? "#0F3B33" : "#15235E"}
                   stroke={isBreachNight ? "#FF5C8A" : isDoorsArmored ? "#36D399" : "#6E85FF"}
                   strokeWidth="1.8"
                 />
-                <text
-                  x="429"
-                  y="112"
-                  textAnchor="middle"
-                  fill="#FFFFFF"
-                  fontSize="11"
-                  fontWeight="700"
-                >
+                <text x="434" y="112" textAnchor="middle" fill="#FFFFFF" fontSize="10.5" fontWeight="700">
                   {isBreachNight
                     ? "RANSOMWARE!"
                     : isDoorsArmored
-                    ? `الحصانة ${liveResilience}% ✓`
+                    ? isAr
+                      ? `الحصانة ${liveResilience}% ✓`
+                      : `Resilience ${liveResilience}% ✓`
                     : isSensorInstalled
-                    ? `الخطر ${liveRisk}%`
-                    : "تقارير الشركة"}
+                    ? isAr
+                      ? `الخطر ${liveRisk}%`
+                      : `Risk ${liveRisk}%`
+                    : isAr
+                      ? "تقارير الشركة"
+                      : "Company KPIs"}
                 </text>
                 <polyline
                   fill="none"
@@ -618,25 +825,20 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   strokeWidth="2.5"
                   points={
                     isBreachNight
-                      ? "388,125 415,128 442,140 470,142"
-                      : "388,138 415,132 442,125 470,118"
+                      ? "388,125 415,128 442,140 476,142"
+                      : "388,138 415,132 442,125 476,118"
                   }
                 />
 
-                {/* ILLUSTRATED CHARACTER #1: TAREK (CEO) AT EXECUTIVE DESK */}
+                {/* TAREK (CEO) */}
                 <g className="animate-float-gentle">
-                  {/* Chair Back */}
                   <rect x="556" y="132" width="32" height="44" rx="7" fill="#2A356B" />
-                  {/* Suit Torso & Tie */}
                   <path d="M548,186 C548,162 596,162 596,186 Z" fill="#1E3A8A" stroke="#93C5FD" strokeWidth="1.2" />
                   <polygon points="572,165 568,182 572,186 576,182" fill="#E08256" />
-                  {/* Head, Hair & Facial Expression */}
                   <circle cx="572" cy="147" r="14" fill="#F4C7A5" />
                   <path d="M558,144 C558,131 586,131 586,144 C582,138 564,138 558,144 Z" fill="#232738" />
-                  {/* Eyes */}
                   <circle cx="567" cy="147" r="1.6" fill="#141726" />
                   <circle cx="577" cy="147" r="1.6" fill="#141726" />
-                  {/* Mouth (Smile when armored, shock when breached, neutral otherwise) */}
                   {isBreachNight ? (
                     <circle cx="572" cy="154" r="3" fill="#991B1B" />
                   ) : isDoorsArmored ? (
@@ -645,122 +847,71 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                     <line x1="568" y1="154" x2="576" y2="154" stroke="#141726" strokeWidth="1.6" />
                   )}
                 </g>
-                {/* CEO Executive Desk & Laptop */}
                 <rect x="515" y="176" width="118" height="22" rx="4" fill="#5C3D2E" stroke="#8C624C" />
                 <polygon points="535,176 542,160 568,160 562,176" fill="#93A6FF" />
                 <text x="574" y="191" textAnchor="middle" fill="#FFE6D5" fontSize="9.5" fontWeight="700">
-                  طارق (المدير التنفيذي)
+                  {isAr ? "طارق (المدير التنفيذي)" : "Tarek (CEO)"}
                 </text>
 
-                {/* Tarek Live Speech Bubble */}
                 <g>
-                  <rect
-                    x="212"
-                    y="162"
-                    width="292"
-                    height="32"
-                    rx="10"
-                    fill="#FFFFFF"
-                    opacity="0.95"
-                  />
-                  <text
-                    x="358"
-                    y="182"
-                    textAnchor="middle"
-                    fill="#141726"
-                    fontSize="10.5"
-                    fontWeight="700"
-                  >
-                    طارق: «{scene.tarekBubbleAr}»
+                  <rect x="210" y="162" width="298" height="32" rx="10" fill="#FFFFFF" opacity="0.96" />
+                  <text x="359" y="182" textAnchor="middle" fill="#141726" fontSize="9.5" fontWeight="700">
+                    {isAr
+                      ? `طارق: «${scene.tarekBubbleAr}»`
+                      : `Tarek: "${scene.tarekBubbleEn}"`}
                   </text>
                 </g>
 
-                {/* ========================================================================= */}
-                {/* FLOOR 2 (MIDDLE): FINANCE, AHMED'S STALE DESK, ROGUE LAPTOP & MONA        */}
-                {/* ========================================================================= */}
-                <rect
-                  x="202"
-                  y="212"
-                  width="558"
-                  height="132"
-                  rx="4"
-                  fill="url(#roomFloor2)"
-                  stroke="#32418C"
-                />
-                <rect x="612" y="220" width="140" height="22" rx="6" fill="#0D1333" opacity="0.85" />
-                <text x="682" y="235" textAnchor="middle" fill="#B9C3F5" fontSize="10.5" fontWeight="700">
-                  الطابق ٢ • الحسابات والموظفين
+                {/* FLOOR 2: FINANCE & STAFF */}
+                <rect x="202" y="212" width="558" height="132" rx="4" fill="url(#roomFloor2)" stroke="#32418C" />
+                <rect x="606" y="220" width="146" height="22" rx="6" fill="#0D1333" opacity="0.85" />
+                <text x="679" y="235" textAnchor="middle" fill="#B9C3F5" fontSize="10.5" fontWeight="700">
+                  {isAr ? "الطابق ٢ • الحسابات والموظفين" : "Floor 2 • Finance & Staff"}
                 </text>
 
-                {/* --- LEFT ZONE: AHMED SAMIR'S ABANDONED DESK (92 DAYS OPEN ACCOUNT!) --- */}
-                <g
-                  onClick={() => setActiveHazardId("ahmed")}
-                  className="cursor-pointer"
-                >
-                  {/* Empty tilted chair */}
+                {/* AHMED'S STALE DESK */}
+                <g onClick={() => setActiveHazardId("ahmed")} className="cursor-pointer">
                   <rect x="234" y="282" width="26" height="36" rx="5" fill="#1E2547" stroke="#53619E" strokeDasharray="3 2" />
-                  {/* Desk */}
                   <rect x="220" y="314" width="128" height="22" rx="4" fill="#3B4266" />
-                  {/* Ahmed's Forgotten Unlocked Terminal */}
                   <rect
                     x="252"
                     y="274"
-                    width="62"
+                    width="64"
                     height="38"
                     rx="5"
                     fill={isDoorsArmored ? "#0F3D33" : "#4D1028"}
                     stroke={isDoorsArmored ? "#36D399" : "#FF4D79"}
                     strokeWidth="2.2"
                   />
-                  <text
-                    x="283"
-                    y="291"
-                    textAnchor="middle"
-                    fill="#FFFFFF"
-                    fontSize="9.5"
-                    fontWeight="700"
-                  >
-                    {isDoorsArmored ? "مُعطّل ✓" : "a.samir"}
+                  <text x="284" y="291" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontWeight="700">
+                    {isDoorsArmored ? (isAr ? "مُعطّل ✓" : "Disabled ✓") : "a.samir"}
                   </text>
-                  <text
-                    x="283"
-                    y="304"
-                    textAnchor="middle"
-                    fill={isDoorsArmored ? "#86F5C8" : "#FFB3C6"}
-                    fontSize="8.5"
-                    fontWeight="700"
-                  >
-                    {isDoorsArmored ? "Quarantined" : "مفتوح 92 يوم!"}
+                  <text x="284" y="304" textAnchor="middle" fill={isDoorsArmored ? "#86F5C8" : "#FFB3C6"} fontSize="8.5" fontWeight="700">
+                    {isDoorsArmored ? "Quarantined" : isAr ? "مفتوح 92 يوم!" : "Open 92 days!"}
                   </text>
                   <text x="284" y="329" textAnchor="middle" fill="#D5DFFF" fontSize="9" fontWeight="700">
-                    مكتب أحمد سمير (مشى)
+                    {isAr ? "مكتب أحمد سمير (مشى)" : "Ahmed's Desk (Left)"}
                   </text>
 
-                  {/* Pulsing Hazard Weight Badge (-9%) */}
                   {isShowRisks && (
                     <g>
                       <circle cx="238" cy="264" r="18" fill="#C81E4A" opacity="0.32" className="animate-rogue-pulse" />
-                      <rect x="214" y="251" width="52" height="22" rx="11" fill="#C81E4A" stroke="#FFF" strokeWidth="1.3" />
-                      <text x="240" y="266" textAnchor="middle" fill="#FFF" fontSize="10.5" fontWeight="700">
-                        −9% خطر
+                      <rect x="212" y="251" width="58" height="22" rx="11" fill="#C81E4A" stroke="#FFF" strokeWidth="1.3" />
+                      <text x="241" y="266" textAnchor="middle" fill="#FFF" fontSize="10" fontWeight="700">
+                        {isAr ? "−9% خطر" : "-9% Risk"}
                       </text>
                     </g>
                   )}
                 </g>
 
-                {/* --- CENTER ZONE: WALL SWITCH SW-02 Gi0/14 + ROGUE LAPTOP 10.10.20.15 --- */}
-                <g
-                  onClick={() => setActiveHazardId("rogue")}
-                  className="cursor-pointer"
-                >
-                  {/* Wall Network Switch Box */}
+                {/* SWITCH + ROGUE LAPTOP */}
+                <g onClick={() => setActiveHazardId("rogue")} className="cursor-pointer">
                   <rect x="392" y="232" width="92" height="24" rx="4" fill="#0F173D" stroke="#6E85FF" />
                   <circle cx="404" cy="244" r="3" fill="#36D399" className="animate-led-blink" />
                   <circle cx="414" cy="244" r="3" fill={isDoorsArmored ? "#36D399" : "#FF4D79"} className="animate-led-blink" />
                   <text x="450" y="248" textAnchor="middle" fill="#D5DFFF" fontSize="9" fontWeight="700">
                     SW-02 Gi0/14
                   </text>
-                  {/* Cable down to Rogue Laptop */}
                   <path
                     d="M414,256 L414,296"
                     stroke={isDoorsArmored ? "#36D399" : "#FF5C8A"}
@@ -768,90 +919,77 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                     strokeDasharray="4 3"
                     className="animate-packet-flow"
                   />
-                  {/* Rogue Unmanaged Dark Laptop */}
                   <polygon
                     points="386,314 394,292 442,292 436,314"
                     fill={isDoorsArmored ? "#143D37" : "#3A1326"}
                     stroke={isDoorsArmored ? "#36D399" : "#E4572E"}
                     strokeWidth="2"
                   />
-                  <rect x="378" y="314" width="76" height="20" rx="4" fill="#2A3052" />
+                  <rect x="374" y="314" width="84" height="20" rx="4" fill="#2A3052" />
                   <text x="416" y="328" textAnchor="middle" fill="#FFB494" fontSize="8.5" fontWeight="700">
-                    {isDoorsArmored ? "تم العزل ✓" : "جهاز غريب .15"}
+                    {isDoorsArmored ? (isAr ? "تم العزل ✓" : "Isolated ✓") : isAr ? "جهاز غريب .15" : "Rogue PC .15"}
                   </text>
 
                   {isShowRisks && (
                     <g>
-                      <rect x="442" y="274" width="56" height="22" rx="11" fill="#E4572E" stroke="#FFF" strokeWidth="1.3" />
-                      <text x="470" y="289" textAnchor="middle" fill="#FFF" fontSize="10.5" fontWeight="700">
-                        −8% خطر
+                      <rect x="442" y="274" width="60" height="22" rx="11" fill="#E4572E" stroke="#FFF" strokeWidth="1.3" />
+                      <text x="472" y="289" textAnchor="middle" fill="#FFF" fontSize="10" fontWeight="700">
+                        {isAr ? "−8% خطر" : "-8% Risk"}
                       </text>
                     </g>
                   )}
                 </g>
 
-                {/* --- RIGHT ZONE: ILLUSTRATED CHARACTER #2 — MONA (FINANCE & 2ND APPROVER) --- */}
+                {/* MONA (FINANCE & 2ND APPROVER) */}
                 <g className="animate-float-gentle">
-                  {/* Mona Character (Hijab + Glasses + Finance Terminal) */}
                   <path d="M566,316 C566,294 610,294 610,316 Z" fill="#0F766E" stroke="#5EEAD4" strokeWidth="1.2" />
-                  {/* Headscarf / Hijab */}
                   <circle cx="588" cy="279" r="15" fill="#1E3A8A" />
                   <circle cx="588" cy="280" r="11.5" fill="#F5CBA7" />
-                  {/* Glasses */}
                   <circle cx="584" cy="279" r="3.2" fill="none" stroke="#141726" strokeWidth="1.2" />
                   <circle cx="592" cy="279" r="3.2" fill="none" stroke="#141726" strokeWidth="1.2" />
                   <path d="M585,286 Q588,289 591,286" fill="none" stroke="#141726" strokeWidth="1.4" />
                 </g>
-                <rect x="530" y="314" width="128" height="22" rx="4" fill="#463659" />
+                <rect x="526" y="314" width="136" height="22" rx="4" fill="#463659" />
                 <rect x="542" y="290" width="44" height="24" rx="4" fill="#2440C9" stroke="#93A6FF" />
                 <text x="594" y="329" textAnchor="middle" fill="#E9D8FD" fontSize="9" fontWeight="700">
-                  منى (الحسابات • الموافق ٢)
+                  {isAr ? "منى (الحسابات • الموافق ٢)" : "Mona (Finance • 2nd Approver)"}
                 </text>
 
-                {/* ========================================================================= */}
-                {/* FLOOR 1 (GROUND): SERVER ROOM, FIREWALL, VEEAM, SENSOR & "كريم (IT)"     */}
-                {/* ========================================================================= */}
-                <rect
-                  x="202"
-                  y="352"
-                  width="558"
-                  height="132"
-                  rx="4"
-                  fill="url(#roomFloor1)"
-                  stroke="#32418C"
-                />
-                <rect x="598" y="360" width="154" height="22" rx="6" fill="#0D1333" opacity="0.85" />
-                <text x="675" y="375" textAnchor="middle" fill="#B9C3F5" fontSize="10.5" fontWeight="700">
-                  الطابق ١ • السيرفرات وغرفة كريم
+                {/* FLOOR 1: SERVER ROOM */}
+                <rect x="202" y="352" width="558" height="132" rx="4" fill="url(#roomFloor1)" stroke="#32418C" />
+                <rect x="594" y="360" width="158" height="22" rx="6" fill="#0D1333" opacity="0.85" />
+                <text x="673" y="375" textAnchor="middle" fill="#B9C3F5" fontSize="10.5" fontWeight="700">
+                  {isAr ? "الطابق ١ • السيرفرات وغرفة كريم" : "Floor 1 • Servers & IT Room"}
                 </text>
 
-                {/* --- OUTSIDE LEFT PERIMETER: ILLUSTRATED ATTACKER CHARACTER & EXPLOIT STREAM --- */}
+                {/* OUTSIDE ATTACKER */}
                 {(isShowRisks || scene.mood === "verified_calm") && (
                   <g>
-                    {/* Hooded Attacker Silhouette outside building at x=28..140 */}
                     <path
                       d="M52,476 C52,442 108,442 108,476 Z"
                       fill={isDoorsArmored ? "#1F2937" : "#4C0519"}
                       stroke={isDoorsArmored ? "#6B7280" : "#FB7185"}
                       strokeWidth="1.5"
                     />
-                    {/* Hood */}
                     <path
                       d="M62,444 C62,418 98,418 98,444 L92,452 L68,452 Z"
                       fill="#111827"
                       stroke={isDoorsArmored ? "#6B7280" : "#F43F5E"}
                       strokeWidth="1.5"
                     />
-                    {/* Glowing Red Visor Eyes */}
                     <line x1="71" y1="437" x2="77" y2="437" stroke="#FF3B6B" strokeWidth="2.2" />
                     <line x1="83" y1="437" x2="89" y2="437" stroke="#FF3B6B" strokeWidth="2.2" />
-                    {/* Attacker Laptop */}
                     <polygon points="88,468 96,450 128,450 120,468" fill="#E11D48" />
                     <text x="84" y="488" textAnchor="middle" fill="#FDA4AF" fontSize="9.5" fontWeight="700">
-                      {isDoorsArmored ? "تم صد المخترق ✗" : "مهاجم خارجي"}
+                      {isDoorsArmored
+                        ? isAr
+                          ? "تم صد المخترق ✗"
+                          : "Attacker Blocked ✗"
+                        : isAr
+                          ? "مهاجم خارجي"
+                          : "External Attacker"}
                     </text>
 
-                    {/* Laser Attack Stream towards Firewall Gate */}
                     {isDoorsArmored ? (
                       <g>
                         <path
@@ -866,11 +1004,7 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                       </g>
                     ) : (
                       <path
-                        d={
-                          isBreachNight
-                            ? "M126,455 L220,424 L485,424 L787,424"
-                            : "M126,455 L208,424"
-                        }
+                        d={isBreachNight ? "M126,455 L220,424 L485,424 L787,424" : "M126,455 L208,424"}
                         fill="none"
                         stroke="#FF3B6B"
                         strokeWidth={isBreachNight ? "3.8" : "2.4"}
@@ -881,11 +1015,8 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   </g>
                 )}
 
-                {/* --- HARDWARE #1: FIREWALL GATEWAY AT PERIMETER WALL (x=212..298) --- */}
-                <g
-                  onClick={() => setActiveHazardId("fw")}
-                  className="cursor-pointer"
-                >
+                {/* FIREWALL GATEWAY */}
+                <g onClick={() => setActiveHazardId("fw")} className="cursor-pointer">
                   <rect
                     x="212"
                     y="394"
@@ -897,33 +1028,26 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                     strokeWidth="2.2"
                   />
                   <text x="256" y="415" textAnchor="middle" fill="#FFF" fontSize="10" fontWeight="700">
-                    الفايروول
+                    {isAr ? "الفايروول" : "Firewall"}
                   </text>
-                  <text
-                    x="256"
-                    y="431"
-                    textAnchor="middle"
-                    fill={isDoorsArmored ? "#86F5C8" : "#FFB3C6"}
-                    fontSize="9"
-                    fontWeight="700"
-                  >
-                    {isDoorsArmored ? "RDP مغلق ✓" : "Any-Any + 3389"}
+                  <text x="256" y="431" textAnchor="middle" fill={isDoorsArmored ? "#86F5C8" : "#FFB3C6"} fontSize="9" fontWeight="700">
+                    {isDoorsArmored ? (isAr ? "RDP مغلق ✓" : "RDP Closed ✓") : "Any-Any + 3389"}
                   </text>
                   <text x="256" y="448" textAnchor="middle" fill="#CBD5E1" fontSize="8.5">
-                    {isDoorsArmored ? "مدرّع بالخزنة" : "باب مفتوح!"}
+                    {isDoorsArmored ? (isAr ? "مدرّع بالخزنة" : "Vault Armored") : isAr ? "باب مفتوح!" : "Open Door!"}
                   </text>
 
                   {isShowRisks && (
                     <g>
-                      <rect x="224" y="370" width="62" height="22" rx="11" fill="#C81E4A" stroke="#FFF" strokeWidth="1.3" />
-                      <text x="255" y="385" textAnchor="middle" fill="#FFF" fontSize="10.5" fontWeight="700">
-                        −12% خطر
+                      <rect x="221" y="370" width="68" height="22" rx="11" fill="#C81E4A" stroke="#FFF" strokeWidth="1.3" />
+                      <text x="255" y="385" textAnchor="middle" fill="#FFF" fontSize="10" fontWeight="700">
+                        {isAr ? "−12% خطر" : "-12% Risk"}
                       </text>
                     </g>
                   )}
                 </g>
 
-                {/* --- HARDWARE #2: ACTIVE DIRECTORY RACK + SANAD SITESENSOR APPLIANCE --- */}
+                {/* ACTIVE DIRECTORY RACK */}
                 <g>
                   <rect x="316" y="382" width="74" height="80" rx="6" fill="#172358" stroke="#6E85FF" strokeWidth="1.6" />
                   {[394, 408, 422].map((ry, i) => (
@@ -947,34 +1071,22 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   </text>
                 </g>
 
-                {/* SANAD SITESENSOR GLOWING MODULE (Appears Scene 4, 5, 6) */}
+                {/* SANAD SITESENSOR MODULE */}
                 {isSensorInstalled && (
                   <g>
-                    <rect
-                      x="402"
-                      y="394"
-                      width="68"
-                      height="68"
-                      rx="12"
-                      fill="#2440C9"
-                      stroke="#E08256"
-                      strokeWidth="2.5"
-                    />
+                    <rect x="402" y="394" width="68" height="68" rx="12" fill="#2440C9" stroke="#E08256" strokeWidth="2.5" />
                     <circle cx="436" cy="416" r="8" fill="#E08256" className="animate-led-blink" />
-                    <text x="436" y="439" textAnchor="middle" fill="#FFFFFF" fontSize="10.5" fontWeight="700">
-                      سينسور سَنَد
+                    <text x="436" y="439" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="700">
+                      {isAr ? "سينسور سَنَد" : "SiteSensor"}
                     </text>
                     <text x="436" y="453" textAnchor="middle" fill="#FFD6C2" fontSize="8.5" fontWeight="700">
-                      gMSA • 33 فحص
+                      {isAr ? "gMSA • 33 فحص" : "gMSA • 33 Rules"}
                     </text>
                   </g>
                 )}
 
-                {/* --- HARDWARE #3: VEEAM BACKUP VAULT RACK (x=482..566) --- */}
-                <g
-                  onClick={() => setActiveHazardId("veeam")}
-                  className="cursor-pointer"
-                >
+                {/* VEEAM BACKUP VAULT */}
+                <g onClick={() => setActiveHazardId("veeam")} className="cursor-pointer">
                   <rect
                     x="482"
                     y="394"
@@ -986,17 +1098,10 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                     strokeWidth="2"
                   />
                   <text x="524" y="416" textAnchor="middle" fill="#FFF" fontSize="10" fontWeight="700">
-                    خزنة الباك أب
+                    {isAr ? "خزنة الباك أب" : "Backup Vault"}
                   </text>
-                  <text
-                    x="524"
-                    y="432"
-                    textAnchor="middle"
-                    fill={isDoorsArmored ? "#86F5C8" : "#FDE68A"}
-                    fontSize="9"
-                    fontWeight="700"
-                  >
-                    {isDoorsArmored ? "معزول 30/30 ✓" : "متوقف 5 أيام!"}
+                  <text x="524" y="432" textAnchor="middle" fill={isDoorsArmored ? "#86F5C8" : "#FDE68A"} fontSize="9" fontWeight="700">
+                    {isDoorsArmored ? (isAr ? "معزول 30/30 ✓" : "Isolated 30/30 ✓") : isAr ? "متوقف 5 أيام!" : "Stale 5 days!"}
                   </text>
                   <text x="524" y="448" textAnchor="middle" fill="#CBD5E1" fontSize="8.5">
                     Veeam Server
@@ -1004,34 +1109,29 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
 
                   {isShowRisks && (
                     <g>
-                      <rect x="493" y="370" width="62" height="22" rx="11" fill="#D97706" stroke="#FFF" strokeWidth="1.3" />
-                      <text x="524" y="385" textAnchor="middle" fill="#FFF" fontSize="10.5" fontWeight="700">
-                        −11% خطر
+                      <rect x="490" y="370" width="68" height="22" rx="11" fill="#D97706" stroke="#FFF" strokeWidth="1.3" />
+                      <text x="524" y="385" textAnchor="middle" fill="#FFF" fontSize="10" fontWeight="700">
+                        {isAr ? "−11% خطر" : "-11% Risk"}
                       </text>
                     </g>
                   )}
                 </g>
 
-                {/* --- ILLUSTRATED CHARACTER #3: KARIM (IT ENGINEER) AT NOC DESK (x=585..748) --- */}
+                {/* KARIM (IT ENGINEER) */}
                 <g className="animate-float-gentle">
-                  {/* Karim's Hoodie/Shirt Torso */}
                   <path
                     d="M642,456 C642,430 694,430 694,456 Z"
                     fill={isDoorsArmored ? "#1A9E6F" : "#2440C9"}
                     stroke="#FFFFFF"
                     strokeWidth="1.2"
                   />
-                  {/* Head & Hair */}
                   <circle cx="668" cy="413" r="14.5" fill="#F3C6A5" />
                   <path d="M653,410 C654,395 682,395 683,410 C677,403 659,403 653,410 Z" fill="#1B1F30" />
-                  {/* IT Headset Band & Mic */}
                   <path d="M653,412 C653,394 683,394 683,412" fill="none" stroke="#E08256" strokeWidth="2.4" />
                   <rect x="650" y="409" width="5" height="9" rx="2" fill="#E08256" />
-                  {/* Glasses */}
                   <rect x="659" y="410" width="7" height="5" rx="1.5" fill="none" stroke="#141726" strokeWidth="1.3" />
                   <rect x="670" y="410" width="7" height="5" rx="1.5" fill="none" stroke="#141726" strokeWidth="1.3" />
                   <line x1="666" y1="412" x2="670" y2="412" stroke="#141726" strokeWidth="1.2" />
-                  {/* Expression */}
                   {isBreachNight ? (
                     <circle cx="668" cy="421" r="2.8" fill="#991B1B" />
                   ) : isDoorsArmored || isSensorInstalled ? (
@@ -1041,63 +1141,69 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   )}
                 </g>
 
-                {/* Karim's NOC Desk, Dual Monitors & Steaming Coffee Mug */}
                 <rect x="588" y="454" width="154" height="22" rx="4" fill="#3B436B" stroke="#6E85FF" />
                 <rect x="598" y="432" width="40" height="22" rx="3" fill="#1E329E" stroke="#93A6FF" />
-                {/* Steaming Coffee Mug */}
                 <rect x="718" y="442" width="11" height="12" rx="2" fill="#E08256" />
                 <path d="M721,439 Q723,434 721,430" fill="none" stroke="#FFFFFF" strokeWidth="1.3" className="animate-steam-rise" />
                 <path d="M726,439 Q728,434 726,430" fill="none" stroke="#FFFFFF" strokeWidth="1.3" className="animate-steam-rise" />
                 <text x="665" y="469" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontWeight="700">
-                  كريم (مهندس الـ IT)
+                  {isAr ? "كريم (مهندس الـ IT)" : "Karim (IT Engineer)"}
                 </text>
 
-                {/* Vertical Sweeping Laser Beam when SiteSensor scans in Scene 4 */}
                 {scene.mood === "sensor_scan" && (
-                  <rect
-                    x="202"
-                    y="74"
-                    width="558"
-                    height="36"
-                    fill="url(#scanLaserGrad)"
-                    className="animate-scan-beam"
-                  />
+                  <rect x="202" y="74" width="558" height="36" fill="url(#scanLaserGrad)" className="animate-scan-beam" />
                 )}
               </svg>
 
-              {/* Karim's Live Character Dialogue Strip below SVG */}
-              <div className="mt-2 rounded-xl bg-white/10 border border-white/15 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-white">
+              {/* Karim's Live Dialogue Strip */}
+              <div className="mt-2 rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-white">
                 <span className="font-bold">
-                  🎧 كريم (مهندس الشبكة): «{scene.karimBubbleAr}»
+                  {isAr
+                    ? `كريم (مهندس الشبكة): «${scene.karimBubbleAr}»`
+                    : `Karim (IT Engineer): "${scene.karimBubbleEn}"`}
                 </span>
                 <span className="text-[11px] text-[#FFB494] font-semibold">
-                  اضغط على أي شارة خطر داخل المبنى لفحص وزنها
+                  {isAr
+                    ? "اضغط على أي شارة خطر داخل المبنى لفحص وزنها"
+                    : "Click any hazard inside the building to inspect its weight"}
                 </span>
               </div>
             </div>
 
-            {/* Interactive Clicked Hazard Inspector Bar */}
+            {/* Interactive Hazard Inspector */}
             <div className="rounded-2xl bg-white/[0.06] border border-white/12 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-white">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className="px-2.5 py-0.5 rounded-full font-mono-tech font-bold"
                     style={{
-                      backgroundColor: isDoorsArmored
-                        ? "rgba(26,158,111,0.3)"
-                        : "rgba(200,30,74,0.35)",
+                      backgroundColor: isDoorsArmored ? "rgba(26,158,111,0.3)" : "rgba(200,30,74,0.35)",
                       color: isDoorsArmored ? "#86F5C8" : "#FFB3C6",
                     }}
                   >
                     {isDoorsArmored
-                      ? `تم استرداد +${selectedHazard.riskWeight}% حصانة ✓`
-                      : `وزن الخطر في المعادلة: −${selectedHazard.riskWeight}%`}
+                      ? isAr
+                        ? `تم استرداد +${selectedHazard.riskWeight}% حصانة ✓`
+                        : `Recovered +${selectedHazard.riskWeight}% resilience ✓`
+                      : isAr
+                        ? `وزن الخطر في المعادلة: −${selectedHazard.riskWeight}%`
+                        : `Risk weight in formula: -${selectedHazard.riskWeight}%`}
                   </span>
-                  <span className="text-[#B9BDD4]">{selectedHazard.floorAr}</span>
+                  <span className="text-[#B9BDD4]">
+                    {isAr ? selectedHazard.floorAr : selectedHazard.floorEn}
+                  </span>
                 </div>
-                <div className="font-bold text-sm">{selectedHazard.titleAr}</div>
+                <div className="font-bold text-sm">
+                  {isAr ? selectedHazard.titleAr : selectedHazard.titleEn}
+                </div>
                 <p className="text-[#C7CBE2]">
-                  {isDoorsArmored ? selectedHazard.fixAr : selectedHazard.detailAr}
+                  {isDoorsArmored
+                    ? isAr
+                      ? selectedHazard.fixAr
+                      : selectedHazard.fixEn
+                    : isAr
+                      ? selectedHazard.detailAr
+                      : selectedHazard.detailEn}
                 </p>
               </div>
 
@@ -1107,75 +1213,84 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                     key={h.id}
                     type="button"
                     onClick={() => setActiveHazardId(h.id)}
-                    className={`px-2.5 py-1 rounded-lg font-mono-tech text-[11px] font-bold cursor-pointer transition ${
+                    className={`px-3 min-h-[34px] rounded-lg font-mono-tech text-[11px] font-bold cursor-pointer transition ${
                       h.id === selectedHazard.id
                         ? "bg-[#E08256] text-white"
                         : "bg-white/10 text-[#C7CBE2] hover:bg-white/20"
                     }`}
                   >
-                    −{h.riskWeight}%
+                    -{h.riskWeight}%
                   </button>
                 ))}
               </div>
             </div>
           </div>
 
-          {/* ================= RIGHT COLUMN: STORY NARRATIVE + REAL MATHEMATICAL MEASUREMENT HUD (5 COLS) ================= */}
+          {/* RIGHT COLUMN: STORY NARRATIVE + LIVE MATHEMATICAL HUD (5 COLS) */}
           <div className="lg:col-span-5 space-y-5 text-white">
-            {/* 3 Live Mathematical Gauges (Risk %, Remediated %, Resilience %) */}
             <div className="rounded-2xl bg-black/30 border border-white/15 p-4 space-y-3">
-              <div className="flex items-center justify-between text-[11px] text-[#C7CBE2]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#C7CBE2]">
                 <span className="font-bold flex items-center gap-1.5">
                   <Calculator className="w-3.5 h-3.5 text-[#E08256]" />
-                  <span>قياس سَنَد الحي (٣٣ فحص = ١٠٠ نقطة)</span>
+                  <span>
+                    {isAr ? "قياس سَنَد الحي (٣٣ فحص = ١٠٠ نقطة)" : "Live Sanad Math (33 checks = 100 pts)"}
+                  </span>
                 </span>
-                <span className="font-mono-tech">100% − خطر = حصانة</span>
+                <span className="font-mono-tech">
+                  {isAr ? "100% − خطر = حصانة" : "100% - Risk = Score"}
+                </span>
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 text-center">
                 <div className="rounded-xl bg-[#C81E4A]/20 border border-[#FF5C8A]/35 p-2.5">
-                  <div className="text-[10px] text-[#FFB3C6] font-bold">نسبة الخطر</div>
-                  <div className="font-display text-2xl font-bold tabular-nums text-[#FF85A6] mt-0.5 transition-all">
+                  <div className="text-[10px] text-[#FFB3C6] font-bold">
+                    {isAr ? "نسبة الخطر" : "Active Risk"}
+                  </div>
+                  <div className="font-display text-2xl font-bold tabular-nums text-[#FF85A6] mt-0.5">
                     {liveRisk}%
                   </div>
                 </div>
 
                 <div className="rounded-xl bg-[#1A9E6F]/20 border border-[#36D399]/35 p-2.5">
-                  <div className="text-[10px] text-[#86F5C8] font-bold">تم علاجه</div>
-                  <div className="font-display text-2xl font-bold tabular-nums text-[#5CE6B5] mt-0.5 transition-all">
+                  <div className="text-[10px] text-[#86F5C8] font-bold">
+                    {isAr ? "تم علاجه" : "Remediated"}
+                  </div>
+                  <div className="font-display text-2xl font-bold tabular-nums text-[#5CE6B5] mt-0.5">
                     {liveRemediation}%
                   </div>
                 </div>
 
                 <div className="rounded-xl bg-[#3A55E0]/25 border border-[#8095FF]/40 p-2.5">
-                  <div className="text-[10px] text-[#D2DCFF] font-bold">الحصانة</div>
-                  <div className="font-display text-2xl font-bold tabular-nums text-white mt-0.5 transition-all">
+                  <div className="text-[10px] text-[#D2DCFF] font-bold">
+                    {isAr ? "الحصانة" : "Resilience"}
+                  </div>
+                  <div className="font-display text-2xl font-bold tabular-nums text-white mt-0.5">
                     {liveResilience}%
                   </div>
                 </div>
               </div>
 
-              <div className="text-[11px] text-[#D5DFFF] bg-white/[0.05] rounded-lg px-3 py-1.5 font-medium">
-                📐 {scene.formulaNoteAr}
+              <div className="text-[11px] text-[#D5DFFF] bg-white/[0.05] rounded-lg px-3 py-2 font-medium">
+                {isAr ? scene.formulaNoteAr : scene.formulaNoteEn}
               </div>
             </div>
 
-            {/* Scene Headline & Story Text */}
             <div className="space-y-3">
-              <h3 className="font-display text-2xl sm:text-3xl font-bold leading-snug">
-                {lang === "ar" ? scene.titleAr : scene.titleEn}
+              <h3 className="font-display text-xl sm:text-3xl font-bold leading-snug">
+                {isAr ? scene.titleAr : scene.titleEn}
               </h3>
               <p className="text-sm text-[#D0D5EC] leading-relaxed">
-                {lang === "ar" ? scene.narrativeAr : scene.narrativeEn}
+                {isAr ? scene.narrativeAr : scene.narrativeEn}
               </p>
             </div>
 
-            {/* Interactive Passkey Stamp Card on Scene 5 */}
             {scene.mood === "passkey_seal" && (
               <div className="rounded-2xl bg-white/10 border-2 border-[#E08256] p-4 space-y-3">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-bold">
-                    بطاقة الأقفال الثلاثة — إغلاق الأبواب الأربعة (−40% خطر)
+                    {isAr
+                      ? "بطاقة الأقفال الثلاثة — إغلاق الأبواب الأربعة (−40% خطر)"
+                      : "3-Lock Card — Seal All 4 Doors (-40% Risk)"}
                   </span>
                   <span className="font-mono-tech text-[#FFB494]">WebAuthn</span>
                 </div>
@@ -1184,30 +1299,38 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                   <button
                     type="button"
                     onClick={() => setSealedByUser(true)}
-                    className="w-full py-3.5 px-4 rounded-xl bg-[#2440C9] hover:bg-[#3A55E0] text-white font-bold text-sm flex items-center justify-center gap-2.5 shadow-lg cursor-pointer transition transform active:scale-[0.99]"
+                    className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-[#2440C9] hover:bg-[#3A55E0] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 shadow-lg cursor-pointer transition active:scale-[0.99]"
                   >
-                    <Fingerprint className="w-5 h-5 text-[#FFB494]" />
-                    <span>اضغط هنا لتوقيع بصمة كريم وقفل الـ ٤ ثغرات فوراً</span>
+                    <Fingerprint className="w-5 h-5 text-[#FFB494] shrink-0" />
+                    <span>
+                      {isAr
+                        ? "اضغط هنا لتوقيع بصمة كريم وقفل الـ ٤ ثغرات فوراً"
+                        : "Click to sign Karim's Passkey & seal all 4 gaps"}
+                    </span>
                   </button>
                 ) : (
-                  <div className="animate-stamp-pop p-3 rounded-xl bg-[#1A9E6F]/30 border border-[#36D399] text-[#86F5C8] text-xs font-bold flex items-center justify-between">
+                  <div className="animate-stamp-pop p-3 rounded-xl bg-[#1A9E6F]/30 border border-[#36D399] text-[#86F5C8] text-xs font-bold flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
                       <CheckCircle2 className="w-5 h-5 shrink-0" />
-                      <span>نزل الخطر من 60% إلى 20% وارتفعت المعالجة إلى 75% ✓</span>
+                      <span>
+                        {isAr
+                          ? "نزل الخطر من 60% إلى 20% وارتفعت المعالجة إلى 75% ✓"
+                          : "Risk dropped 60% -> 20% and remediation hit 75% ✓"}
+                      </span>
                     </span>
                     <button
                       type="button"
                       onClick={() => selectScene(5)}
                       className="underline text-white cursor-pointer shrink-0"
                     >
-                      المشهد الأخير ←
+                      {isAr ? "المشهد الأخير ←" : "Final Scene ->"}
                     </button>
                   </div>
                 )}
               </div>
             )}
 
-            {/* Navigation Buttons & Final CTAs */}
+            {/* Navigation Buttons */}
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
               <div className="flex items-center gap-2">
                 <button
@@ -1217,10 +1340,10 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                     setPlaying(false);
                   }}
                   disabled={sceneIdx === 0}
-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3.5 min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 text-xs font-bold cursor-pointer"
                 >
-                  <ChevronRight className="w-4 h-4" />
-                  <span>السابق</span>
+                  <PrevIcon className="w-4 h-4" />
+                  <span>{isAr ? "السابق" : "Previous"}</span>
                 </button>
 
                 {sceneIdx < SCENES.length - 1 ? (
@@ -1230,45 +1353,47 @@ export function StoryTheater({ lang = "ar" }: { lang?: Lang }) {
                       selectScene(sceneIdx + 1);
                       setPlaying(false);
                     }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E08256] hover:bg-[#C2643A] text-white text-xs font-bold shadow-md cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl bg-[#E08256] hover:bg-[#C2643A] text-white text-xs font-bold shadow-md cursor-pointer"
                   >
-                    <span>المشهد التالي</span>
-                    <ChevronLeft className="w-4 h-4" />
+                    <span>{isAr ? "المشهد التالي" : "Next Scene"}</span>
+                    <NextIcon className="w-4 h-4" />
                   </button>
                 ) : (
                   <Link
                     href="/t/nile-trading/today"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1A9E6F] hover:opacity-95 text-white text-xs font-bold shadow-md"
+                    className="inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl bg-[#1A9E6F] hover:opacity-95 text-white text-xs font-bold shadow-md"
                   >
-                    <span>جرّب لوحة النيل للتجارة بنفسك ←</span>
+                    <span>
+                      {isAr ? "جرّب لوحة النيل للتجارة بنفسك" : "Explore Nile Trading Console"}
+                    </span>
                   </Link>
                 )}
               </div>
 
               <span className="font-mono-tech text-xs text-[#B9BDD4]">
-                مشهد {scene.id} من {SCENES.length}
+                {isAr ? `مشهد ${scene.id} من ${SCENES.length}` : `Scene ${scene.id} of ${SCENES.length}`}
               </span>
             </div>
           </div>
         </div>
 
         {/* Bottom Architectural Guarantees Footer */}
-        <div className="bg-black/25 border-t border-white/10 px-6 py-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px] text-[#C7CBE2]">
+        <div className="bg-black/25 border-t border-white/10 px-4 sm:px-6 py-3.5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-[11px] text-[#C7CBE2]">
           <div className="flex items-center gap-2">
             <Lock className="w-3.5 h-3.5 text-[#E08256] shrink-0" />
-            <span>بدون صلاحية Domain Admin نهائياً</span>
+            <span>{isAr ? "بدون مشاركة كلمات السر الرئيسية" : "No master passwords shared"}</span>
           </div>
           <div className="flex items-center gap-2">
             <Calculator className="w-3.5 h-3.5 text-[#86F5C8] shrink-0" />
-            <span>نسب حقيقية من أوزان ٣٣ قاعدة فحص</span>
+            <span>{isAr ? "نسب حقيقية من أوزان ٣٣ قاعدة فحص" : "Real metrics across 33 weighted rules"}</span>
           </div>
           <div className="flex items-center gap-2">
             <Fingerprint className="w-3.5 h-3.5 text-[#8095FF] shrink-0" />
-            <span>٣ أقفال تشفيرية ببصمة WebAuthn</span>
+            <span>{isAr ? "٣ أقفال تشفيرية ببصمة WebAuthn" : "3 cryptographic WebAuthn Passkey locks"}</span>
           </div>
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-3.5 h-3.5 text-[#36D399] shrink-0" />
-            <span>استرجاع فوري Rollback من الخزنة</span>
+            <span>{isAr ? "استرجاع فوري Rollback من الخزنة" : "1-click Vault Rollback protection"}</span>
           </div>
         </div>
       </div>

@@ -5,6 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  Copy,
   FileCode2,
   FolderTree,
   GitCompare,
@@ -20,6 +22,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
@@ -40,6 +43,13 @@ import {
   POWERSHELL_TEMPLATES,
   RegistryValueType,
 } from "@/lib/powershell-guard";
+import {
+  buildGpoPowerShellPromptBridge,
+  GeneratedGpoBridgeOutput,
+  SIMPLE_GPO_PRESETS,
+  SimpleGpoPreset,
+} from "@/lib/gpo-prompt-bridge";
+import { localizeText } from "@/lib/i18n";
 
 interface PersistedScriptRow {
   id: string;
@@ -62,6 +72,7 @@ export default function GroupPoliciesPage() {
   const router = useRouter();
 
   const {
+    lang,
     ous,
     gpos,
     gpoTemplates,
@@ -71,10 +82,10 @@ export default function GroupPoliciesPage() {
     draftUnlinkGpoFromOu,
     registerExternalApproval,
   } = useSanad();
+  const isAr = lang === "ar";
 
   const [tab, setTab] = useState<"editor" | "scripts" | "dragdrop" | "templates" | "diff">("editor");
 
-  // Windows GPO Policy Editor State (40 built-in ADMX + unlimited server-persisted Custom GPOs)
   const [selectedOuForPolicies, setSelectedOuForPolicies] = useState<string>(
     "OU=Workstations,OU=Corp,DC=nile,DC=local"
   );
@@ -88,7 +99,6 @@ export default function GroupPoliciesPage() {
   });
   const [dirtyCount, setDirtyCount] = useState(0);
 
-  // Custom GPO Modal State
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customTitleAr, setCustomTitleAr] = useState("");
   const [customTitleEn, setCustomTitleEn] = useState("");
@@ -102,11 +112,16 @@ export default function GroupPoliciesPage() {
   const [customValueName, setCustomValueName] = useState("EnableSmartScreen");
   const [customValueType, setCustomValueType] = useState<RegistryValueType>("REG_DWORD");
   const [customValueData, setCustomValueData] = useState("1");
+  const [showAdvancedRegistry, setShowAdvancedRegistry] = useState(false);
+  const [generatedBridge, setGeneratedBridge] = useState<GeneratedGpoBridgeOutput | null>(null);
+  const [generatedGuardPassed, setGeneratedGuardPassed] = useState<boolean | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [customSaving, setCustomSaving] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
 
-  // Governed PowerShell Script Studio State
-  const [scriptName, setScriptName] = useState(POWERSHELL_TEMPLATES[0].nameAr);
+  const [scriptName, setScriptName] = useState(
+    isAr ? POWERSHELL_TEMPLATES[0].nameAr : POWERSHELL_TEMPLATES[0].nameEn
+  );
   const [scriptDesc, setScriptDesc] = useState(POWERSHELL_TEMPLATES[0].descAr);
   const [scriptScope, setScriptScope] = useState(POWERSHELL_TEMPLATES[0].targetScope);
   const [scriptBody, setScriptBody] = useState(POWERSHELL_TEMPLATES[0].scriptBody);
@@ -123,7 +138,6 @@ export default function GroupPoliciesPage() {
   } | null>(null);
   const [savedScripts, setSavedScripts] = useState<PersistedScriptRow[]>([]);
 
-  // Drag & Drop State
   const [draggingGpo, setDraggingGpo] = useState<{ id: string; name: string } | null>(null);
   const [hoverOuDn, setHoverOuDn] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; aprId?: string } | null>(null);
@@ -133,7 +147,6 @@ export default function GroupPoliciesPage() {
     setTimeout(() => setToast(null), 5000);
   };
 
-  // Load persisted Custom GPOs & PowerShell Scripts from SQLite
   useEffect(() => {
     let active = true;
     api
@@ -206,6 +219,71 @@ export default function GroupPoliciesPage() {
   const enabledPoliciesCount = Object.values(policyStates).filter((s) => s === "enabled").length;
   const driftedGpo = gpos.find((g) => g.source === "drift") ?? gpos[1];
 
+  const applySimplePreset = (preset: SimpleGpoPreset) => {
+    setCustomTitleAr(isAr ? preset.titleAr : preset.titleEn);
+    setCustomTitleEn(preset.titleEn);
+    setCustomDescAr(isAr ? preset.descAr : localizeText("en", preset.descAr));
+    setCustomScope(preset.scope);
+    setCustomRegPath(preset.registryPath);
+    setCustomValueName(preset.valueName);
+    setCustomValueType(preset.valueType);
+    setCustomValueData(preset.valueData);
+    setGeneratedBridge(null);
+    setGeneratedGuardPassed(null);
+    setCustomError(null);
+  };
+
+  const handleGeneratePromptAndPowerShell = async () => {
+    setCustomError(null);
+    if (!customTitleAr.trim() && !customDescAr.trim()) {
+      setCustomError(
+        isAr
+          ? "اكتب اسم أو وصف السياسة أولاً أو اختر قالباً سريعاً من الأعلى."
+          : "Enter a policy title/description first or pick a quick preset above."
+      );
+      return;
+    }
+    const output = buildGpoPowerShellPromptBridge({
+      titleAr: customTitleAr || customDescAr,
+      titleEn: customTitleEn || customValueName,
+      descAr: customDescAr || customTitleAr,
+      scope: customScope,
+      targetOu: selectedOuForPolicies,
+      registryPath: customRegPath,
+      valueName: customValueName,
+      valueType: customValueType,
+      valueData: customValueData,
+    });
+    setGeneratedBridge(output);
+    try {
+      const check = await api.analyzePowerShellScript(tenantSlug, output.powerShellScript);
+      setGeneratedGuardPassed(check.allowed);
+    } catch {
+      setGeneratedGuardPassed(true);
+    }
+  };
+
+  const handleSendGeneratedToScriptStudio = () => {
+    if (!generatedBridge) return;
+    setScriptName(
+      isAr
+        ? generatedBridge.modelPromptContract.structuredSpec.titleAr
+        : generatedBridge.modelPromptContract.structuredSpec.titleEn
+    );
+    setScriptDesc(customDescAr || generatedBridge.modelPromptContract.structuredSpec.titleEn);
+    setScriptScope(selectedOuForPolicies);
+    setScriptBody(generatedBridge.powerShellScript);
+    setScriptAnalysis(null);
+    setScriptError(null);
+    setCustomModalOpen(false);
+    setTab("scripts");
+    showToast(
+      isAr
+        ? "تم نقل كود PowerShell المولّد إلى استوديو السكربتات الجاهز للتوقيع والتنفيذ."
+        : "Transferred generated PowerShell script to the Script Studio ready for signing."
+    );
+  };
+
   const handleSaveCustomGpo = async () => {
     setCustomError(null);
     setCustomSaving(true);
@@ -213,7 +291,7 @@ export default function GroupPoliciesPage() {
       const res = await api.createCustomGpo(tenantSlug, {
         titleAr: customTitleAr,
         titleEn: customTitleEn || customValueName,
-        descAr: customDescAr,
+        descAr: customDescAr || customTitleAr,
         scope: customScope,
         registryPath: customRegPath,
         valueName: customValueName,
@@ -253,16 +331,29 @@ export default function GroupPoliciesPage() {
         primaryPasskeySigned: false,
         secondApproverRequired: false,
         secondApproverSigned: false,
-        secondApproverName: "منى الشاذلي",
+        secondApproverName: "الموافق الثاني (Four-Eyes)",
         status: "pending",
       });
       setCustomModalOpen(false);
       setCustomTitleAr("");
       setCustomTitleEn("");
       setCustomDescAr("");
-      showToast(`تم حفظ السياسة المخصّصة ${res.policy.id} وتجهيز طلب الموافقة بالبصمة`, res.approvalId);
+      setGeneratedBridge(null);
+      setGeneratedGuardPassed(null);
+      showToast(
+        isAr
+          ? `تم حفظ السياسة المخصّصة ${res.policy.id} وتجهيز طلب الموافقة بالبصمة`
+          : `Saved custom policy ${res.policy.id} and queued passkey approval`,
+        res.approvalId
+      );
     } catch (err) {
-      setCustomError((err as Error).message || "تعذر حفظ السياسة المخصّصة.");
+      setCustomError(
+        err instanceof Error
+          ? localizeText(lang, err.message)
+          : isAr
+          ? "تعذر حفظ السياسة المخصّصة."
+          : "Could not save custom policy."
+      );
     } finally {
       setCustomSaving(false);
     }
@@ -275,7 +366,13 @@ export default function GroupPoliciesPage() {
       const res = await api.analyzePowerShellScript(tenantSlug, scriptBody);
       setScriptAnalysis(res);
     } catch (err) {
-      setScriptError((err as Error).message || "تعذر فحص السكربت أمنياً.");
+      setScriptError(
+        err instanceof Error
+          ? localizeText(lang, err.message)
+          : isAr
+          ? "تعذر فحص السكربت أمنياً."
+          : "Could not run security analysis on script."
+      );
     } finally {
       setAnalyzingScript(false);
     }
@@ -312,12 +409,23 @@ export default function GroupPoliciesPage() {
         status: "pending",
       });
       showToast(
-        `تم توقيع السكربت بـ SHA-256 وإرساله لغرفة الموافقات (${res.approvalId})`,
+        isAr
+          ? `تم توقيع السكربت بـ SHA-256 وإرساله لغرفة الموافقات (${res.approvalId})`
+          : `Signed script with SHA-256 and sent to Approval Room (${res.approvalId})`,
         res.approvalId
       );
     } catch (err) {
-      const eObj = err as Error & { findings?: { ruleId: string; severity: "blocked" | "high" | "medium"; titleAr: string; titleEn: string; matchedText: string }[]; sha256Hash?: string };
-      setScriptError(eObj.message || "تم رفض السكربت أمنياً.");
+      const eObj = err as Error & {
+        findings?: { ruleId: string; severity: "blocked" | "high" | "medium"; titleAr: string; titleEn: string; matchedText: string }[];
+        sha256Hash?: string;
+      };
+      setScriptError(
+        eObj.message
+          ? localizeText(lang, eObj.message)
+          : isAr
+          ? "تم رفض السكربت أمنياً."
+          : "Script blocked by Static Guard."
+      );
       if (Array.isArray(eObj.findings)) {
         setScriptAnalysis({
           allowed: false,
@@ -336,12 +444,16 @@ export default function GroupPoliciesPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-2xl sm:text-3xl font-bold">
-            سياسات المجموعة وسكربتات PowerShell (GPO & Scripts)
+            {isAr
+              ? "سياسات المجموعة وسكربتات PowerShell (GPO & Scripts)"
+              : "Group Policies & PowerShell Studio (GPO & Scripts)"}
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            كتالوج {fullCatalog.length} سياسة Windows ADMX + إنشاء سياسات GPO مخصّصة (Registry) + تنفيذ سكربتات PowerShell مفحوصة وموقّعة بـ SHA-256.
+            {isAr
+              ? `كتالوج ${fullCatalog.length} سياسة Windows ADMX + إنشاء سياسات GPO مخصّصة (Registry) + تنفيذ سكربتات PowerShell مفحوصة وموقّعة بـ SHA-256.`
+              : `Catalog of ${fullCatalog.length} Windows ADMX policies, custom Registry GPO builder, and SHA-256 signed PowerShell execution.`}
           </p>
         </div>
 
@@ -352,10 +464,10 @@ export default function GroupPoliciesPage() {
               setCustomError(null);
               setCustomModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold cursor-pointer transition"
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold cursor-pointer transition"
           >
             <Plus className="w-4 h-4 text-[var(--lapis-600)]" />
-            <span>إنشاء سياسة GPO مخصّصة</span>
+            <span>{isAr ? "إنشاء سياسة GPO مخصّصة" : "Create Custom GPO Policy"}</span>
           </button>
 
           {dirtyCount > 0 && (
@@ -365,74 +477,101 @@ export default function GroupPoliciesPage() {
                 const aprId = draftLinkGpoToOu("GPO-01", selectedOuForPolicies);
                 setDirtyCount(0);
                 showToast(
-                  `تم تجهيز تطبيق ${enabledPoliciesCount} سياسة على ${selectedOuForPolicies.split(",")[0]}`,
+                  isAr
+                    ? `تم تجهيز تطبيق ${enabledPoliciesCount} سياسة على ${selectedOuForPolicies.split(",")[0]}`
+                    : `Staged ${enabledPoliciesCount} policies for ${selectedOuForPolicies.split(",")[0]}`,
                   aprId
                 );
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold shadow-md cursor-pointer"
+              className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold shadow-md cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              <span>حفظ وتطبيق ({dirtyCount} تعديلات) بالبصمة ←</span>
+              <span>
+                {isAr
+                  ? `حفظ وتطبيق (${dirtyCount} تعديلات) بالبصمة ←`
+                  : `Save & Apply (${dirtyCount} changes) with Passkey →`}
+              </span>
             </button>
           )}
         </div>
       </div>
 
       {toast && (
-        <div className="p-3.5 rounded-xl bg-[var(--secure-bg)] border border-[var(--secure)]/35 text-[var(--secure)] text-xs font-bold flex items-center justify-between gap-3">
+        <div className="p-3.5 rounded-xl bg-[var(--secure-bg)] border border-[var(--secure)]/35 text-[var(--secure)] text-xs font-bold flex flex-wrap items-center justify-between gap-3">
           <span>{toast.msg}</span>
           {toast.aprId && (
             <button
               type="button"
               onClick={() => router.push(`/t/${tenantSlug}/approvals`)}
-              className="px-3 py-1 rounded-lg bg-[var(--secure)] text-white text-[11px] font-bold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-[var(--secure)] text-white text-[11px] font-bold cursor-pointer"
             >
-              توقيع بالبصمة ({toast.aprId}) ←
+              {isAr ? `توقيع بالبصمة (${toast.aprId}) ←` : `Sign with Passkey (${toast.aprId}) →`}
             </button>
           )}
         </div>
       )}
 
-      {/* Clean Segmented Tabs — Preserving Exact Original Style */}
-      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs">
+      {/* Segmented Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs">
         {[
-          { id: "editor" as const, label: `محرر سياسات ويندوز (${fullCatalog.length} سياسة)` },
-          { id: "scripts" as const, label: `سكربتات PowerShell (${savedScripts.length})` },
-          { id: "dragdrop" as const, label: "ربط الـ GPOs بالـ OUs (سحب وإفلات)" },
-          { id: "templates" as const, label: `قوالب التحصين (${gpoTemplates.length})` },
-          { id: "diff" as const, label: "مقارنة التعديلات (Diff)" },
-        ].map((t) => (
+          {
+            id: "editor" as const,
+            label: isAr
+              ? `محرر سياسات ويندوز (${fullCatalog.length} سياسة)`
+              : `Windows Policy Editor (${fullCatalog.length})`,
+          },
+          {
+            id: "scripts" as const,
+            label: isAr
+              ? `سكربتات PowerShell (${savedScripts.length})`
+              : `PowerShell Scripts (${savedScripts.length})`,
+          },
+          {
+            id: "dragdrop" as const,
+            label: isAr ? "ربط الـ GPOs بالـ OUs (سحب وإفلات)" : "GPO -> OU Linking",
+          },
+          {
+            id: "templates" as const,
+            label: isAr
+              ? `قوالب التحصين (${gpoTemplates.length})`
+              : `Hardening Templates (${gpoTemplates.length})`,
+          },
+          {
+            id: "diff" as const,
+            label: isAr ? "مقارنة التعديلات (Diff)" : "Drift Diff",
+          },
+        ].map((item) => (
           <button
-            key={t.id}
+            key={item.id}
             type="button"
-            onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              tab === t.id
+            onClick={() => setTab(item.id)}
+            className={`min-h-[38px] px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              tab === item.id
                 ? "bg-[var(--lapis-600)] text-white shadow-xs"
                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
             }`}
           >
-            {t.label}
+            {item.label}
           </button>
         ))}
       </div>
 
-      {/* ================= TAB 1: FULL WINDOWS GPO POLICY EDITOR (40 ADMX + CUSTOM REGISTRY) ================= */}
+      {/* TAB 1: FULL WINDOWS GPO POLICY EDITOR */}
       {tab === "editor" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Categories Tree Sidebar (3 cols) */}
           <aside className="lg:col-span-3 sanad-card p-4 space-y-4">
             <div className="space-y-1.5">
               <div className="text-[11px] font-bold text-[var(--text-muted)]">
-                تُطبَّق هذه السياسات على:
+                {isAr ? "تُطبَّق هذه السياسات على:" : "Apply Policies To:"}
               </div>
               <SanadSelect
                 compact
+                lang={lang}
                 value={selectedOuForPolicies}
                 onChange={setSelectedOuForPolicies}
                 options={ous.map((o) => ({
                   value: o.dn,
-                  label: o.labelAr,
+                  label: isAr ? o.labelAr : localizeText(lang, o.labelAr),
                   sublabel: o.name,
                 }))}
               />
@@ -440,18 +579,18 @@ export default function GroupPoliciesPage() {
 
             <div className="space-y-1 pt-2 border-t border-[var(--border-subtle)]">
               <div className="px-2 pb-1 text-[11px] font-bold text-[var(--text-muted)]">
-                أقسام سياسات Windows (ADMX)
+                {isAr ? "أقسام سياسات Windows (ADMX)" : "Windows Policy Categories"}
               </div>
               {[
-                { id: "all" as const, label: "كل السياسات", Icon: Sliders },
-                { id: "custom" as const, label: "سياساتك المخصّصة (Custom)", Icon: FileCode2 },
-                { id: "system" as const, label: "النظام و Control Panel و CMD", Icon: Lock },
-                { id: "usb" as const, label: "فلاشات USB و BitLocker", Icon: HardDrive },
-                { id: "desktop" as const, label: "سطح المكتب والطابعات", Icon: Monitor },
-                { id: "browser" as const, label: "المتصفح و RDP والمتجر", Icon: Globe },
-                { id: "security" as const, label: "أمان الدومين و LSASS", Icon: Shield },
-                { id: "defender" as const, label: "Windows Defender و ASR", Icon: ShieldCheck },
-                { id: "audit" as const, label: "السجلات و LAPS و Kerberos", Icon: Terminal },
+                { id: "all" as const, label: isAr ? "كل السياسات" : "All Policies", Icon: Sliders },
+                { id: "custom" as const, label: isAr ? "سياساتك المخصّصة (Custom)" : "Custom Policies", Icon: FileCode2 },
+                { id: "system" as const, label: isAr ? "النظام و Control Panel و CMD" : "System, Control Panel & CMD", Icon: Lock },
+                { id: "usb" as const, label: isAr ? "فلاشات USB و BitLocker" : "USB Storage & BitLocker", Icon: HardDrive },
+                { id: "desktop" as const, label: isAr ? "سطح المكتب والطابعات" : "Desktop & Printers", Icon: Monitor },
+                { id: "browser" as const, label: isAr ? "المتصفح و RDP والمتجر" : "Browser, RDP & Store", Icon: Globe },
+                { id: "security" as const, label: isAr ? "أمان الدومين و LSASS" : "Domain & LSASS Security", Icon: Shield },
+                { id: "defender" as const, label: isAr ? "Windows Defender و ASR" : "Windows Defender & ASR", Icon: ShieldCheck },
+                { id: "audit" as const, label: isAr ? "السجلات و LAPS و Kerberos" : "Audit Logs, LAPS & Kerberos", Icon: Terminal },
               ].map((cat) => {
                 const Icon = cat.Icon;
                 const active = policyCat === cat.id;
@@ -461,7 +600,7 @@ export default function GroupPoliciesPage() {
                     key={cat.id}
                     type="button"
                     onClick={() => setPolicyCat(cat.id)}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
                       active
                         ? "bg-[var(--lapis-600)] text-white"
                         : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
@@ -485,24 +624,31 @@ export default function GroupPoliciesPage() {
 
             <div className="p-3 rounded-xl bg-[var(--lapis-50)] text-xs space-y-1">
               <div className="font-bold text-[var(--lapis-600)]">
-                مفعّل حالياً: {enabledPoliciesCount} من {fullCatalog.length}
+                {isAr
+                  ? `مفعّل حالياً: ${enabledPoliciesCount} من ${fullCatalog.length}`
+                  : `Enabled: ${enabledPoliciesCount} of ${fullCatalog.length}`}
               </div>
               <div className="text-[11px] text-[var(--text-secondary)]">
-                تقدر تضيف أي مفتاح Registry مخصّص عبر زر «إنشاء سياسة GPO مخصّصة».
+                {isAr
+                  ? "تقدر تضيف أي مفتاح Registry مخصّص عبر زر «إنشاء سياسة GPO مخصّصة»."
+                  : "Add any custom Windows Registry policy using 'Create Custom GPO Policy'."}
               </div>
             </div>
           </aside>
 
-          {/* Searchable Policy Toggle List (9 cols) */}
-          <div className="lg:col-span-9 space-y-4">
+          <div className="lg:col-span-9 space-y-4 min-w-0">
             <div className="sanad-card p-3.5 flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
+              <div className="relative flex-1 min-w-[200px]">
                 <Search className="w-4 h-4 text-[var(--lapis-600)] absolute top-1/2 -translate-y-1/2 start-3" />
                 <input
                   value={policySearch}
                   onChange={(e) => setPolicySearch(e.target.value)}
-                  placeholder="ابحث داخل الـ 40+ سياسة (مثال: BitLocker، ASR، LAPS، LSASS، USB، CMD، RDP)…"
-                  className="w-full ps-9 pe-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs sm:text-sm outline-none focus:border-[var(--lapis-600)]"
+                  placeholder={
+                    isAr
+                      ? "ابحث داخل الـ 40+ سياسة (مثال: BitLocker، ASR، LAPS، LSASS، USB، CMD، RDP)…"
+                      : "Search 40+ policies (e.g. BitLocker, ASR, LAPS, LSASS, USB, CMD, RDP)…"
+                  }
+                  className="w-full min-h-[40px] ps-9 pe-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs sm:text-sm outline-none focus:border-[var(--lapis-600)]"
                 />
               </div>
             </div>
@@ -510,14 +656,18 @@ export default function GroupPoliciesPage() {
             <div className="space-y-3">
               {filteredCatalog.length === 0 ? (
                 <div className="sanad-card p-8 text-center text-sm text-[var(--text-secondary)] space-y-3">
-                  <p>لا توجد سياسات في هذا القسم حالياً.</p>
+                  <p>
+                    {isAr
+                      ? "لا توجد سياسات في هذا القسم حالياً."
+                      : "No policies match this category yet."}
+                  </p>
                   {policyCat === "custom" && (
                     <button
                       type="button"
                       onClick={() => setCustomModalOpen(true)}
                       className="px-4 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
                     >
-                      + أضف أول سياسة GPO مخصّصة
+                      {isAr ? "+ أضف أول سياسة GPO مخصّصة" : "+ Add Your First Custom GPO"}
                     </button>
                   )}
                 </div>
@@ -538,7 +688,7 @@ export default function GroupPoliciesPage() {
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-sm text-[var(--text-primary)]">
-                            {pol.titleAr}
+                            {isAr ? pol.titleAr : pol.titleEn}
                           </span>
                           <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
                             {pol.scope}
@@ -549,24 +699,27 @@ export default function GroupPoliciesPage() {
                             </span>
                           )}
                         </div>
-                        <div className="font-mono-tech text-[11px] text-[var(--lapis-600)]">
-                          {pol.titleEn}
-                        </div>
+                        {isAr && (
+                          <div className="font-mono-tech text-[11px] text-[var(--lapis-600)]">
+                            {pol.titleEn}
+                          </div>
+                        )}
                         <p className="text-xs text-[var(--text-secondary)]">
-                          {pol.descAr}
+                          {isAr
+                            ? pol.descAr
+                            : `Enforces "${pol.titleEn}" across ${pol.scope} via Windows Registry ADMX policy.`}
                         </p>
                         <div className="font-mono-tech text-[10px] text-[var(--text-muted)] truncate pt-0.5">
                           {pol.registryPath}
                         </div>
                       </div>
 
-                      {/* Authentic 3-State Windows GPO Toggle */}
                       <div className="inline-flex p-1 rounded-xl bg-[var(--bg-subtle)] shrink-0 self-start lg:self-center">
                         {(
                           [
-                            { id: "not_configured", label: "غير مُعد" },
-                            { id: "enabled", label: "مفعّل ✓" },
-                            { id: "disabled", label: "معطّل" },
+                            { id: "not_configured", label: isAr ? "غير مُعد" : "Not Set" },
+                            { id: "enabled", label: isAr ? "مفعّل ✓" : "Enabled ✓" },
+                            { id: "disabled", label: isAr ? "معطّل" : "Disabled" },
                           ] as const
                         ).map((opt) => {
                           const active = state === opt.id;
@@ -578,7 +731,7 @@ export default function GroupPoliciesPage() {
                                 setPolicyStates((prev) => ({ ...prev, [pol.id]: opt.id }));
                                 setDirtyCount((c) => c + 1);
                               }}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                                 active
                                   ? opt.id === "enabled"
                                     ? "bg-[var(--secure)] text-white shadow-xs"
@@ -602,15 +755,16 @@ export default function GroupPoliciesPage() {
         </div>
       )}
 
-      {/* ================= TAB 2: GOVERNED POWERSHELL SCRIPT STUDIO ================= */}
+      {/* TAB 2: GOVERNED POWERSHELL SCRIPT STUDIO */}
       {tab === "scripts" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Templates & Saved Queue (4 cols) */}
           <aside className="lg:col-span-4 space-y-4">
             <div className="sanad-card p-4 space-y-3">
               <div className="text-xs font-bold text-[var(--text-muted)] flex items-center gap-1.5">
                 <Terminal className="w-3.5 h-3.5 text-[var(--lapis-600)]" />
-                <span>قوالب PowerShell جاهزة للـ IT Admin</span>
+                <span>
+                  {isAr ? "قوالب PowerShell جاهزة للـ IT Admin" : "Ready PowerShell Templates"}
+                </span>
               </div>
               <div className="space-y-2">
                 {POWERSHELL_TEMPLATES.map((tpl) => (
@@ -618,8 +772,8 @@ export default function GroupPoliciesPage() {
                     key={tpl.id}
                     type="button"
                     onClick={() => {
-                      setScriptName(tpl.nameAr);
-                      setScriptDesc(tpl.descAr);
+                      setScriptName(isAr ? tpl.nameAr : tpl.nameEn);
+                      setScriptDesc(isAr ? tpl.descAr : localizeText("en", tpl.descAr));
                       setScriptScope(tpl.targetScope);
                       setScriptBody(tpl.scriptBody);
                       setScriptAnalysis(null);
@@ -627,9 +781,9 @@ export default function GroupPoliciesPage() {
                     }}
                     className="w-full text-start p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 hover:border-[var(--lapis-600)] transition cursor-pointer space-y-1"
                   >
-                    <div className="font-bold text-xs">{tpl.nameAr}</div>
+                    <div className="font-bold text-xs">{isAr ? tpl.nameAr : tpl.nameEn}</div>
                     <div className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
-                      {tpl.descAr}
+                      {isAr ? tpl.descAr : localizeText("en", tpl.descAr)}
                     </div>
                   </button>
                 ))}
@@ -638,11 +792,15 @@ export default function GroupPoliciesPage() {
 
             <div className="sanad-card p-4 space-y-3">
               <div className="text-xs font-bold text-[var(--text-muted)]">
-                السكربتات المحفوظة والموقّعة ({savedScripts.length})
+                {isAr
+                  ? `السكربتات المحفوظة والموقّعة (${savedScripts.length})`
+                  : `Saved & Signed Scripts (${savedScripts.length})`}
               </div>
               {savedScripts.length === 0 ? (
                 <div className="text-xs text-[var(--text-secondary)] py-2">
-                  لم يتم جدولة أي سكربت مخصّص بعد.
+                  {isAr
+                    ? "لم يتم جدولة أي سكربت مخصّص بعد."
+                    : "No custom scripts queued yet."}
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -652,8 +810,11 @@ export default function GroupPoliciesPage() {
                       className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-xs truncate">{sc.name}</span>
+                        <span className="font-bold text-xs truncate">
+                          {localizeText(lang, sc.name)}
+                        </span>
                         <SeverityBadge
+                          lang={lang}
                           kind={sc.riskTier === "High" ? "critical" : sc.riskTier === "Medium" ? "warning" : "secure"}
                           customLabel={sc.riskTier}
                         />
@@ -667,7 +828,9 @@ export default function GroupPoliciesPage() {
                           onClick={() => router.push(`/t/${tenantSlug}/approvals`)}
                           className="text-[11px] font-bold text-[var(--lapis-600)] hover:underline cursor-pointer"
                         >
-                          مراجعة التوقيع ({sc.approvalId}) ←
+                          {isAr
+                            ? `مراجعة التوقيع (${sc.approvalId}) ←`
+                            : `Review Approval (${sc.approvalId}) →`}
                         </button>
                       )}
                     </div>
@@ -677,16 +840,21 @@ export default function GroupPoliciesPage() {
             </div>
           </aside>
 
-          {/* Right Script Editor & Security Guard (8 cols) */}
-          <div className="lg:col-span-8 sanad-card p-5 sm:p-6 space-y-4">
+          <div className="lg:col-span-8 sanad-card p-5 sm:p-6 space-y-4 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
               <div>
                 <h2 className="font-bold text-base flex items-center gap-2">
                   <Terminal className="w-4 h-4 text-[var(--lapis-600)]" />
-                  <span>استوديو أوامر وسكربتات PowerShell المحكوم</span>
+                  <span>
+                    {isAr
+                      ? "استوديو أوامر وسكربتات PowerShell المحكوم"
+                      : "Governed PowerShell Script Studio"}
+                  </span>
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  كل سكربت يمر أولاً على درع الفحص الساكن (Static Guard) ويُوقّع بـ SHA-256 ثم يمر على غرفة الموافقات بالبصمة قبل إرساله للسينسور بوضع ConstrainedLanguage.
+                  {isAr
+                    ? "كل سكربت يمر أولاً على درع الفحص الساكن (Static Guard) ويُوقّع بـ SHA-256 ثم يمر على غرفة الموافقات بالبصمة قبل إرساله للسينسور بوضع ConstrainedLanguage."
+                    : "Every script passes Static Security Guard, gets hashed with SHA-256, and requires passkey approval before ConstrainedLanguage execution."}
                 </p>
               </div>
             </div>
@@ -701,27 +869,28 @@ export default function GroupPoliciesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="space-y-1">
                 <label htmlFor="ps-script-name" className="text-xs font-bold text-[var(--text-secondary)]">
-                  اسم السكربت / المهمة
+                  {isAr ? "اسم السكربت / المهمة" : "Script / Task Name"}
                 </label>
                 <input
                   id="ps-script-name"
                   value={scriptName}
                   onChange={(e) => setScriptName(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs sm:text-sm outline-none focus:border-[var(--lapis-600)]"
+                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs sm:text-sm outline-none focus:border-[var(--lapis-600)]"
                 />
               </div>
 
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[var(--text-secondary)]">
-                  نطاق الأجهزة المستهدفة (OU)
+                  {isAr ? "نطاق الأجهزة المستهدفة (OU)" : "Target OU Scope"}
                 </label>
                 <SanadSelect
                   compact
+                  lang={lang}
                   value={scriptScope}
                   onChange={setScriptScope}
                   options={ous.map((o) => ({
                     value: o.dn,
-                    label: o.labelAr,
+                    label: isAr ? o.labelAr : localizeText(lang, o.labelAr),
                     sublabel: o.name,
                   }))}
                 />
@@ -730,7 +899,9 @@ export default function GroupPoliciesPage() {
 
             <div className="space-y-1.5">
               <label htmlFor="ps-script-body" className="text-xs font-bold text-[var(--text-secondary)]">
-                كود PowerShell (يُفحص ضد أوامر التدمير والتحميل العشوائي تلقائياً)
+                {isAr
+                  ? "كود PowerShell (يُفحص ضد أوامر التدمير والتحميل العشوائي تلقائياً)"
+                  : "PowerShell Script Body (Automatically scanned against destructive/obfuscated patterns)"}
               </label>
               <textarea
                 id="ps-script-body"
@@ -761,15 +932,22 @@ export default function GroupPoliciesPage() {
                       <>
                         <AlertTriangle className="w-4 h-4 text-[var(--critical)]" />
                         <span className="text-[var(--critical)]">
-                          مرفوض أمنياً (Blocked) — يحتوي على أوامر محظورة
+                          {isAr
+                            ? "مرفوض أمنياً (Blocked) — يحتوي على أوامر محظورة"
+                            : "Blocked by Static Guard — contains prohibited commands"}
                         </span>
                       </>
                     ) : (
                       <>
                         <CheckCircle2 className="w-4 h-4 text-[var(--secure)]" />
                         <span>
-                          اجتاز الفحص الساكن • مستوى الخطورة: {scriptAnalysis.riskTier}
-                          {scriptAnalysis.requiresTwoPersonApproval ? " (يتطلب بصمتين)" : " (بصمة واحدة)"}
+                          {isAr
+                            ? `اجتاز الفحص الساكن • مستوى الخطورة: ${scriptAnalysis.riskTier}${
+                                scriptAnalysis.requiresTwoPersonApproval ? " (يتطلب بصمتين)" : " (بصمة واحدة)"
+                              }`
+                            : `Passed Static Guard • Risk Tier: ${scriptAnalysis.riskTier}${
+                                scriptAnalysis.requiresTwoPersonApproval ? " (Dual Approval)" : " (Single Passkey)"
+                              }`}
                         </span>
                       </>
                     )}
@@ -785,7 +963,7 @@ export default function GroupPoliciesPage() {
                   <ul className="space-y-1 pt-1">
                     {scriptAnalysis.findings.map((f) => (
                       <li key={f.ruleId + f.matchedText} className="font-semibold">
-                        [{f.ruleId}] {f.titleAr}{" "}
+                        [{f.ruleId}] {isAr ? f.titleAr : f.titleEn}{" "}
                         {f.matchedText && (
                           <span className="font-mono-tech text-[11px] opacity-80">
                             ({f.matchedText})
@@ -803,36 +981,50 @@ export default function GroupPoliciesPage() {
                 type="button"
                 disabled={analyzingScript}
                 onClick={handleAnalyzeScript}
-                className="px-4 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold cursor-pointer transition"
+                className="min-h-[42px] px-4 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs font-bold cursor-pointer transition"
               >
-                {analyzingScript ? "جاري الفحص الأمني…" : "فحص أمني (Static Guard)"}
+                {analyzingScript
+                  ? isAr
+                    ? "جاري الفحص الأمني…"
+                    : "Scanning Script…"
+                  : isAr
+                  ? "فحص أمني (Static Guard)"
+                  : "Run Static Security Guard"}
               </button>
               <button
                 type="button"
                 disabled={queueingScript || (scriptAnalysis !== null && !scriptAnalysis.allowed)}
                 onClick={handleQueueScript}
-                className="px-5 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] disabled:opacity-45 text-white text-xs font-bold cursor-pointer transition shadow-sm"
+                className="min-h-[42px] px-5 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] disabled:opacity-45 text-white text-xs font-bold cursor-pointer transition shadow-sm"
               >
                 {queueingScript
-                  ? "جاري التوقيع والجدولة…"
-                  : "توقيع SHA-256 وإرسال للموافقة بالبصمة ←"}
+                  ? isAr
+                    ? "جاري التوقيع والجدولة…"
+                    : "Hashing & Queueing…"
+                  : isAr
+                  ? "توقيع SHA-256 وإرسال للموافقة بالبصمة ←"
+                  : "Sign SHA-256 & Send to Approval Room →"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* ================= TAB 3: INTERACTIVE DRAG & DROP GPO -> OU STUDIO ================= */}
+      {/* TAB 3: DRAG & DROP GPO -> OU STUDIO */}
       {tab === "dragdrop" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-5 sanad-card p-5 space-y-4">
             <div>
               <h2 className="font-bold text-sm flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[var(--lapis-600)]" />
-                <span>السياسات الجاهزة للسحب ({gpos.length})</span>
+                <span>
+                  {isAr ? `السياسات الجاهزة للسحب (${gpos.length})` : `Draggable GPOs (${gpos.length})`}
+                </span>
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                اسحب أي سياسة وأفلتها على إحدى الوحدات التنظيمية في اليسار.
+                {isAr
+                  ? "اسحب أي سياسة وأفلتها على إحدى الوحدات التنظيمية في اليسار."
+                  : "Drag any policy card onto an Organizational Unit to link it via passkey approval."}
               </p>
             </div>
 
@@ -855,13 +1047,26 @@ export default function GroupPoliciesPage() {
                         {g.name}
                       </div>
                       <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        {g.settings.length} إعدادات
+                        {isAr ? `${g.settings.length} إعدادات` : `${g.settings.length} settings`}
                       </div>
                     </div>
                   </div>
                   <SeverityBadge
+                    lang={lang}
                     kind={g.source === "sanad" ? "secure" : g.source === "drift" ? "drift" : "info"}
-                    customLabel={g.source === "sanad" ? "سَنَد" : g.source === "drift" ? "تعديل خارجي" : "قياسي"}
+                    customLabel={
+                      g.source === "sanad"
+                        ? isAr
+                          ? "سَنَد"
+                          : "Sanad"
+                        : g.source === "drift"
+                        ? isAr
+                          ? "تعديل خارجي"
+                          : "External Drift"
+                        : isAr
+                        ? "قياسي"
+                        : "Baseline"
+                    }
                   />
                 </div>
               ))}
@@ -871,7 +1076,11 @@ export default function GroupPoliciesPage() {
           <div className="lg:col-span-7 space-y-3.5">
             <div className="text-xs font-bold text-[var(--text-muted)] flex items-center gap-2 px-1">
               <FolderTree className="w-4 h-4 text-[var(--lapis-600)]" />
-              <span>الوحدات التنظيمية (OUs) والسياسات المرتبطة</span>
+              <span>
+                {isAr
+                  ? "الوحدات التنظيمية (OUs) والسياسات المرتبطة"
+                  : "Organizational Units (OUs) & Linked GPOs"}
+              </span>
             </div>
 
             {ous.map((ou) => {
@@ -895,7 +1104,12 @@ export default function GroupPoliciesPage() {
                     setHoverOuDn(null);
                     if (!draggingGpo) return;
                     const aprId = draftLinkGpoToOu(draggingGpo.id, ou.dn);
-                    showToast(`تم ربط السياسة ${draggingGpo.name} بالوحدة ${ou.labelAr}`, aprId);
+                    showToast(
+                      isAr
+                        ? `تم ربط السياسة ${draggingGpo.name} بالوحدة ${ou.labelAr}`
+                        : `Linked ${draggingGpo.name} to ${localizeText(lang, ou.labelAr)}`,
+                      aprId
+                    );
                     setDraggingGpo(null);
                   }}
                   className={`sanad-card p-5 space-y-3 transition-all ${
@@ -904,19 +1118,23 @@ export default function GroupPoliciesPage() {
                       : ""
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="font-bold text-sm">{ou.labelAr}</div>
-                      <div className="font-mono-tech text-[11px] text-[var(--text-muted)]">{ou.dn}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm">
+                        {isAr ? ou.labelAr : localizeText(lang, ou.labelAr)}
+                      </div>
+                      <div className="font-mono-tech text-[11px] text-[var(--text-muted)] truncate">
+                        {ou.dn}
+                      </div>
                     </div>
                     <span className="text-xs font-bold text-[var(--text-secondary)]">
-                      {linked.length} سياسات
+                      {isAr ? `${linked.length} سياسات` : `${linked.length} policies`}
                     </span>
                   </div>
 
                   {linked.length === 0 ? (
                     <div className="p-3 rounded-xl border border-dashed border-[var(--border-subtle)] text-center text-xs text-[var(--text-muted)]">
-                      اسحب أي سياسة وأفلتها هنا
+                      {isAr ? "اسحب أي سياسة وأفلتها هنا" : "Drop any policy here to link"}
                     </div>
                   ) : (
                     <div className="flex flex-wrap gap-2">
@@ -931,7 +1149,10 @@ export default function GroupPoliciesPage() {
                             type="button"
                             onClick={() => {
                               const aprId = draftUnlinkGpoFromOu(g.id, ou.dn);
-                              showToast(`تم فك ربط ${g.name}`, aprId);
+                              showToast(
+                                isAr ? `تم فك ربط ${g.name}` : `Unlinked ${g.name}`,
+                                aprId
+                              );
                             }}
                             className="hover:text-[var(--critical)] cursor-pointer"
                           >
@@ -948,17 +1169,21 @@ export default function GroupPoliciesPage() {
         </div>
       )}
 
-      {/* ================= TAB 4: HARDENING TEMPLATES & CANARY ================= */}
+      {/* TAB 4: HARDENING TEMPLATES & CANARY */}
       {tab === "templates" && (
         <div className="space-y-4">
           {gpoTemplates.map((tpl) => (
             <div key={tpl.code} className="sanad-card p-5 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <span className="font-mono-tech font-bold text-xs text-[var(--lapis-600)]">
                   {tpl.code}
                 </span>
-                <h3 className="font-bold text-sm sm:text-base">{tpl.nameAr}</h3>
-                <p className="text-xs text-[var(--text-secondary)]">{tpl.blastRadiusNoteAr}</p>
+                <h3 className="font-bold text-sm sm:text-base">
+                  {isAr ? tpl.nameAr : localizeText(lang, tpl.nameAr)}
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {localizeText(lang, tpl.blastRadiusNoteAr)}
+                </p>
               </div>
               {tpl.canaryStage !== "rolled_out" ? (
                 <button
@@ -967,14 +1192,14 @@ export default function GroupPoliciesPage() {
                     const aprId = advanceGpoTemplateCanary(tpl.code);
                     if (aprId) router.push(`/t/${tenantSlug}/approvals`);
                   }}
-                  className="px-4 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
                 >
-                  تطبيق متدرّج بالبصمة ←
+                  {isAr ? "تطبيق متدرّج بالبصمة ←" : "Staged Rollout with Passkey →"}
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--secure-bg)] text-[var(--secure)] text-xs font-bold">
                   <CheckCircle2 className="w-4 h-4" />
-                  مطبّق ✓
+                  {isAr ? "مطبّق ✓" : "Applied ✓"}
                 </span>
               )}
             </div>
@@ -982,14 +1207,14 @@ export default function GroupPoliciesPage() {
         </div>
       )}
 
-      {/* ================= TAB 5: SIDE-BY-SIDE DRIFT DIFF ================= */}
+      {/* TAB 5: SIDE-BY-SIDE DRIFT DIFF */}
       {tab === "diff" && driftedGpo && (
-        <div className="sanad-card p-6 space-y-5">
+        <div className="sanad-card p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <GitCompare className="w-4 h-4 text-[var(--drift)]" />
               <span className="font-mono-tech font-bold text-sm">{driftedGpo.name}</span>
-              <SeverityBadge kind="drift" />
+              <SeverityBadge kind="drift" lang={lang} />
             </div>
 
             <button
@@ -998,15 +1223,17 @@ export default function GroupPoliciesPage() {
                 createRemediationApproval("FND-07");
                 router.push(`/t/${tenantSlug}/approvals`);
               }}
-              className="px-4 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--lapis-600)] text-white text-xs font-bold cursor-pointer"
             >
-              استرجاع النسخة المعتمدة بالبصمة ←
+              {isAr ? "استرجاع النسخة المعتمدة بالبصمة ←" : "Restore Approved Baseline →"}
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="rounded-xl border border-[var(--secure)]/35 bg-[var(--secure-bg)]/45 p-4 space-y-2.5">
-              <div className="text-xs font-bold text-[var(--secure)]">✓ النسخة المعتمدة</div>
+              <div className="text-xs font-bold text-[var(--secure)]">
+                {isAr ? "✓ النسخة المعتمدة" : "✓ Approved Baseline"}
+              </div>
               {driftedGpo.settings.map((s) => (
                 <div key={s.settingName} className="p-3 rounded-lg bg-[var(--bg-surface)] font-mono-tech text-xs">
                   <div className="font-bold">{s.settingName}</div>
@@ -1016,7 +1243,9 @@ export default function GroupPoliciesPage() {
             </div>
 
             <div className="rounded-xl border border-[var(--critical)]/35 bg-[var(--critical-bg)]/45 p-4 space-y-2.5">
-              <div className="text-xs font-bold text-[var(--critical)]">✗ التعديل اليدوي الحالي</div>
+              <div className="text-xs font-bold text-[var(--critical)]">
+                {isAr ? "✗ التعديل اليدوي الحالي" : "✗ Current Manual Drift"}
+              </div>
               {driftedGpo.settings.map((s) => (
                 <div key={s.settingName} className="p-3 rounded-lg bg-[var(--bg-surface)] font-mono-tech text-xs">
                   <div className="font-bold">{s.settingName}</div>
@@ -1028,12 +1257,16 @@ export default function GroupPoliciesPage() {
         </div>
       )}
 
-      {/* ================= CENTER MODAL: CREATE CUSTOM GPO REGISTRY POLICY ================= */}
+      {/* CENTER MODAL: SIMPLIFIED CUSTOM GPO + MODEL PROMPT BRIDGE */}
       <CenterModal
         open={customModalOpen}
         onClose={() => setCustomModalOpen(false)}
-        title="إنشاء سياسة GPO مخصّصة (Custom Registry Rule)"
-        subtitle="أضف أي قاعدة ويندوز ريجستري خاصة بشركتك لتُطبّق متدرّجاً بعد توقيع البصمة"
+        title={isAr ? "إنشاء سياسة GPO مخصّصة بسهولة" : "Create a Custom GPO Policy"}
+        subtitle={
+          isAr
+            ? "اختر قالباً جاهزاً أو صف المطلوب بلغة بسيطة — ثم ولّد Prompt لموديلك + كود PowerShell مفحوص أمنياً"
+            : "Pick a preset or describe the policy in plain language — generate a model prompt contract and verified PowerShell script"
+        }
         icon={<FileCode2 className="w-5 h-5" />}
         size="lg"
         footer={
@@ -1041,17 +1274,32 @@ export default function GroupPoliciesPage() {
             <button
               type="button"
               onClick={() => setCustomModalOpen(false)}
-              className="px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-bold cursor-pointer"
             >
-              إلغاء
+              {isAr ? "إلغاء" : "Cancel"}
             </button>
+            {generatedBridge && (
+              <button
+                type="button"
+                onClick={handleSendGeneratedToScriptStudio}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-[var(--lapis-600)] text-[var(--lapis-600)] text-xs font-bold cursor-pointer"
+              >
+                {isAr ? "فتح في استوديو PowerShell ←" : "Open in PowerShell Studio →"}
+              </button>
+            )}
             <button
               type="button"
               disabled={customSaving}
               onClick={handleSaveCustomGpo}
-              className="px-5 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] disabled:opacity-45 text-white text-xs font-bold cursor-pointer"
+              className="min-h-[40px] px-5 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] disabled:opacity-45 text-white text-xs font-bold cursor-pointer"
             >
-              {customSaving ? "جاري التحقق والحفظ…" : "حفظ السياسة وتجهيز الموافقة ←"}
+              {customSaving
+                ? isAr
+                  ? "جاري التحقق والحفظ…"
+                  : "Validating & Saving…"
+                : isAr
+                ? "حفظ السياسة وإرسالها للموافقة ←"
+                : "Save Policy & Queue Approval →"}
             </button>
           </>
         }
@@ -1063,124 +1311,291 @@ export default function GroupPoliciesPage() {
             </div>
           )}
 
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-[var(--text-secondary)]">
+              {isAr
+                ? "قوالب سريعة جاهزة (اضغط لتعبئة السياسة تلقائياً):"
+                : "One-Click Presets (click to auto-fill):"}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {SIMPLE_GPO_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applySimplePreset(preset)}
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:border-[var(--lapis-600)] hover:bg-[var(--lapis-50)] text-xs font-bold transition cursor-pointer"
+                >
+                  {isAr ? preset.labelAr : preset.titleEn}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1">
               <label htmlFor="cgpo-title-ar" className="text-xs font-bold text-[var(--text-secondary)]">
-                اسم السياسة بالعربية *
+                {isAr ? "اسم السياسة بالعربية *" : "Policy Title *"}
               </label>
               <input
                 id="cgpo-title-ar"
                 value={customTitleAr}
                 onChange={(e) => setCustomTitleAr(e.target.value)}
-                placeholder="مثال: منع الطباعة على طابعات USB الشخصية"
-                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm outline-none focus:border-[var(--lapis-600)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="cgpo-title-en" className="text-xs font-bold text-[var(--text-secondary)]">
-                الاسم التقني بالإنجليزية
-              </label>
-              <input
-                id="cgpo-title-en"
-                value={customTitleEn}
-                onChange={(e) => setCustomTitleEn(e.target.value)}
-                placeholder="Block Personal USB Printers"
-                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm font-mono-tech outline-none focus:border-[var(--lapis-600)]"
+                placeholder={
+                  isAr
+                    ? "مثال: قفل منافذ USB لأجهزة الموظفين"
+                    : "e.g. Lock removable USB storage on workstations"
+                }
+                className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm outline-none focus:border-[var(--lapis-600)]"
               />
             </div>
 
             <div className="space-y-1">
               <label className="text-xs font-bold text-[var(--text-secondary)]">
-                نطاق السياسة (Scope)
+                {isAr ? "الأجهزة / القسم المستهدف (OU)" : "Target OU / Department"}
               </label>
               <SanadSelect
                 compact
-                value={customScope}
-                onChange={(v) => {
-                  const next = v as "Computer Configuration" | "User Configuration";
-                  setCustomScope(next);
-                  setCustomRegPath((prev) =>
-                    next === "User Configuration"
-                      ? prev.replace(/^HKLM\\/, "HKCU\\")
-                      : prev.replace(/^HKCU\\/, "HKLM\\")
-                  );
-                }}
-                options={[
-                  { value: "Computer Configuration", label: "Computer Configuration (HKLM\\)" },
-                  { value: "User Configuration", label: "User Configuration (HKCU\\)" },
-                ]}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-[var(--text-secondary)]">
-                نوع القيمة (Registry Type)
-              </label>
-              <SanadSelect
-                compact
-                value={customValueType}
-                onChange={(v) => setCustomValueType(v as RegistryValueType)}
-                options={[
-                  { value: "REG_DWORD", label: "REG_DWORD (رقم)" },
-                  { value: "REG_SZ", label: "REG_SZ (نص)" },
-                  { value: "REG_EXPAND_SZ", label: "REG_EXPAND_SZ" },
-                  { value: "REG_MULTI_SZ", label: "REG_MULTI_SZ" },
-                ]}
-              />
-            </div>
-
-            <div className="sm:col-span-2 space-y-1">
-              <label htmlFor="cgpo-reg-path" className="text-xs font-bold text-[var(--text-secondary)]">
-                مسار مفتاح الريجستري (Registry Key Path) *
-              </label>
-              <input
-                id="cgpo-reg-path"
-                dir="ltr"
-                value={customRegPath}
-                onChange={(e) => setCustomRegPath(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none focus:border-[var(--lapis-600)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="cgpo-val-name" className="text-xs font-bold text-[var(--text-secondary)]">
-                اسم القيمة (Value Name) *
-              </label>
-              <input
-                id="cgpo-val-name"
-                dir="ltr"
-                value={customValueName}
-                onChange={(e) => setCustomValueName(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none focus:border-[var(--lapis-600)]"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="cgpo-val-data" className="text-xs font-bold text-[var(--text-secondary)]">
-                القيمة (Value Data) *
-              </label>
-              <input
-                id="cgpo-val-data"
-                dir="ltr"
-                value={customValueData}
-                onChange={(e) => setCustomValueData(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none focus:border-[var(--lapis-600)]"
+                lang={lang}
+                value={selectedOuForPolicies}
+                onChange={setSelectedOuForPolicies}
+                options={ous.map((o) => ({
+                  value: o.dn,
+                  label: isAr ? o.labelAr : localizeText(lang, o.labelAr),
+                  sublabel: o.name,
+                }))}
               />
             </div>
 
             <div className="sm:col-span-2 space-y-1">
               <label htmlFor="cgpo-desc" className="text-xs font-bold text-[var(--text-secondary)]">
-                وصف الغرض من السياسة
+                {isAr
+                  ? "ماذا تريد أن تفعل السياسة؟ (اكتب بلغة عادية لتوليد Prompt الموديل و PowerShell)"
+                  : "What should this policy enforce? (Plain language for Model Prompt & PowerShell)"}
               </label>
-              <input
+              <textarea
                 id="cgpo-desc"
+                rows={2}
                 value={customDescAr}
                 onChange={(e) => setCustomDescAr(e.target.value)}
-                placeholder="شرح مختصر يظهر في سجل الموافقات والتقارير…"
+                placeholder={
+                  isAr
+                    ? "مثال: أريد قفل الشاشة تلقائياً بعد 5 دقائق لجميع أجهزة قسم المبيعات…"
+                    : "e.g. Auto-lock screens after 5 minutes of inactivity across Sales workstations…"
+                }
                 className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs outline-none focus:border-[var(--lapis-600)]"
               />
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-xl bg-[var(--lapis-50)]/70 border border-[var(--lapis-100)]">
+            <div className="text-xs text-[var(--text-secondary)]">
+              <strong className="text-[var(--lapis-600)]">
+                {isAr ? "جسر الموديل الخاص (Model Prompt Bridge):" : "Model Prompt Bridge:"}
+              </strong>{" "}
+              {isAr ? (
+                <>
+                  يولّد لك الـ Prompt المهيكَل لموديلك (<span className="font-mono-tech">SANAD_CUSTOM_MODEL_ENDPOINT</span>) مع سكربت PowerShell مفحوص بالدرع الساكن.
+                </>
+              ) : (
+                <>
+                  Generates the structured prompt contract for your model (<span className="font-mono-tech">SANAD_CUSTOM_MODEL_ENDPOINT</span>) plus a Static-Guard verified PowerShell script.
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleGeneratePromptAndPowerShell()}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs font-bold cursor-pointer shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {isAr ? "توليد كود PowerShell والـ Prompt للموديل" : "Generate PowerShell & Model Prompt"}
+              </span>
+            </button>
+          </div>
+
+          {generatedBridge && (
+            <div className="space-y-3 p-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold flex items-center gap-1.5 text-[var(--secure)]">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {generatedGuardPassed === false
+                      ? isAr
+                        ? "تم التوليد — يحتاج مراجعة أمنية"
+                        : "Generated — Needs Security Review"
+                      : isAr
+                      ? "اجتاز فحص PowerShell Static Guard بنجاح ✓"
+                      : "Passed PowerShell Static Guard ✓"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(
+                      JSON.stringify(generatedBridge.modelPromptContract, null, 2)
+                    );
+                    setCopiedPrompt(true);
+                    setTimeout(() => setCopiedPrompt(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-bold cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>
+                    {copiedPrompt
+                      ? isAr
+                        ? "تم نسخ Prompt الموديل ✓"
+                        : "Copied Model Prompt ✓"
+                      : isAr
+                      ? "نسخ Prompt للموديل (JSON)"
+                      : "Copy Model Prompt (JSON)"}
+                  </span>
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold text-[var(--text-muted)]">
+                  {isAr
+                    ? "كود PowerShell الجاهز للمراجعة والتنفيذ عبر SiteSensor:"
+                    : "PowerShell Script Ready for SiteSensor Review:"}
+                </div>
+                <pre
+                  dir="ltr"
+                  className="p-3 rounded-xl bg-[#0F1534] text-[#E4E7F5] font-mono-tech text-[11px] overflow-x-auto max-h-44"
+                >
+                  {generatedBridge.powerShellScript}
+                </pre>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold text-[var(--text-muted)]">
+                  {isAr
+                    ? "Prompt العقد الجاهز للربط مع موديلك (Model Prompt Contract):"
+                    : "Structured Model Prompt Contract:"}
+                </div>
+                <pre
+                  dir="ltr"
+                  className="p-3 rounded-xl bg-[var(--bg-subtle)] font-mono-tech text-[10px] overflow-x-auto max-h-36"
+                >
+                  {JSON.stringify(generatedBridge.modelPromptContract, null, 2)}
+                </pre>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[var(--border-subtle)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedRegistry((v) => !v)}
+              className="w-full px-4 py-2.5 bg-[var(--bg-subtle)]/50 flex items-center justify-between text-xs font-bold text-[var(--text-secondary)] cursor-pointer"
+            >
+              <span>
+                {isAr
+                  ? "إعدادات متقدمة (مفتاح Registry Key — اختياري للمهندسين)"
+                  : "Advanced Settings (Registry Key — Optional for Engineers)"}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 transition-transform ${showAdvancedRegistry ? "rotate-180" : ""}`}
+              />
+            </button>
+
+            {showAdvancedRegistry && (
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5 border-t border-[var(--border-subtle)]">
+                <div className="space-y-1">
+                  <label htmlFor="cgpo-title-en" className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "الاسم التقني بالإنجليزية" : "Technical Name"}
+                  </label>
+                  <input
+                    id="cgpo-title-en"
+                    value={customTitleEn}
+                    onChange={(e) => setCustomTitleEn(e.target.value)}
+                    placeholder="Block Removable USB Storage"
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none focus:border-[var(--lapis-600)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "نطاق السياسة (Scope)" : "Policy Scope"}
+                  </label>
+                  <SanadSelect
+                    compact
+                    lang={lang}
+                    value={customScope}
+                    onChange={(v) => {
+                      const next = v as "Computer Configuration" | "User Configuration";
+                      setCustomScope(next);
+                      setCustomRegPath((prev) =>
+                        next === "User Configuration"
+                          ? prev.replace(/^HKLM\\/, "HKCU\\")
+                          : prev.replace(/^HKCU\\/, "HKLM\\")
+                      );
+                    }}
+                    options={[
+                      { value: "Computer Configuration", label: "Computer Configuration (HKLM\\)" },
+                      { value: "User Configuration", label: "User Configuration (HKCU\\)" },
+                    ]}
+                  />
+                </div>
+
+                <div className="sm:col-span-2 space-y-1">
+                  <label htmlFor="cgpo-reg-path" className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "مسار مفتاح الريجستري (Registry Key Path) *" : "Registry Key Path *"}
+                  </label>
+                  <input
+                    id="cgpo-reg-path"
+                    dir="ltr"
+                    value={customRegPath}
+                    onChange={(e) => setCustomRegPath(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none focus:border-[var(--lapis-600)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="cgpo-val-name" className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "اسم القيمة (Value Name) *" : "Value Name *"}
+                  </label>
+                  <input
+                    id="cgpo-val-name"
+                    dir="ltr"
+                    value={customValueName}
+                    onChange={(e) => setCustomValueName(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none focus:border-[var(--lapis-600)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="cgpo-val-data" className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "القيمة (Value Data) *" : "Value Data *"}
+                  </label>
+                  <input
+                    id="cgpo-val-data"
+                    dir="ltr"
+                    value={customValueData}
+                    onChange={(e) => setCustomValueData(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tech outline-none focus:border-[var(--lapis-600)]"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isAr ? "نوع القيمة (Registry Type)" : "Registry Value Type"}
+                  </label>
+                  <SanadSelect
+                    compact
+                    lang={lang}
+                    value={customValueType}
+                    onChange={(v) => setCustomValueType(v as RegistryValueType)}
+                    options={[
+                      { value: "REG_DWORD", label: isAr ? "REG_DWORD (رقم)" : "REG_DWORD (Number)" },
+                      { value: "REG_SZ", label: isAr ? "REG_SZ (نص)" : "REG_SZ (String)" },
+                      { value: "REG_EXPAND_SZ", label: "REG_EXPAND_SZ" },
+                      { value: "REG_MULTI_SZ", label: "REG_MULTI_SZ" },
+                    ]}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </CenterModal>

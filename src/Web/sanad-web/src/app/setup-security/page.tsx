@@ -14,12 +14,14 @@ import {
   KeyRound,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { SanadLogo } from "@/components/brand/SanadLogo";
 import { useSanad } from "@/lib/sanad-store";
 import { validateOtpCode } from "@/lib/security-validation";
 import { api } from "@/lib/api";
 import { useAuthSession } from "@/lib/auth-context";
+import { isWebAuthnSupported, registerBrowserPasskey } from "@/lib/webauthn";
 
 /**
  * Real Two-Step Security Setup (/setup-security):
@@ -38,9 +40,13 @@ function SetupSecurityInner() {
   const [accountEmail, setAccountEmail] = useState(user?.email || "");
   const [phase, setPhase] = useState<1 | 2 | 3>(1);
 
-  // Real WebAuthn State
+  // Real WebAuthn State (persisted on server via /api/v1/auth/webauthn/*)
   const [passkeyStatus, setPasskeyStatus] = useState<"idle" | "busy" | "enrolled" | "unsupported">("idle");
   const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
+  const [passkeyLabel, setPasskeyLabel] = useState<string>("Windows Hello / Device Passkey");
+  const [registeredPasskeys, setRegisteredPasskeys] = useState<
+    { id: string; credentialId: string; label: string; signCount: number; createdAtUtc: string }[]
+  >([]);
 
   // Real RFC 6238 TOTP State (backed by authenticated Sanad API)
   const [totpSecret, setTotpSecret] = useState<string>("");
@@ -59,6 +65,13 @@ function SetupSecurityInner() {
     if (user?.email) setAccountEmail(user.email);
     else if (qEmail) setAccountEmail(qEmail);
   }, [searchParams, user?.email]);
+
+  useEffect(() => {
+    api
+      .listWebAuthnCredentials()
+      .then((res) => setRegisteredPasskeys(res.credentials ?? []))
+      .catch(() => {});
+  }, []);
 
   // Fetch REAL 160-bit Base32 Secret & generate REAL Scannable QR Code when entering Phase 2!
   useEffect(() => {
@@ -100,7 +113,7 @@ function SetupSecurityInner() {
 
   const registerRealWebAuthnPasskey = async () => {
     setPasskeyMsg(null);
-    if (typeof window === "undefined" || !window.PublicKeyCredential || !navigator.credentials) {
+    if (!isWebAuthnSupported()) {
       setPasskeyStatus("unsupported");
       setPasskeyMsg(
         isAr
@@ -112,45 +125,42 @@ function SetupSecurityInner() {
 
     setPasskeyStatus("busy");
     try {
-      const challenge = new Uint8Array(32);
-      const userId = new Uint8Array(16);
-      crypto.getRandomValues(challenge);
-      crypto.getRandomValues(userId);
-
-      const cred = (await navigator.credentials.create({
-        publicKey: {
-          challenge,
-          rp: { name: "Sanad Security Control Plane", id: window.location.hostname },
-          user: {
-            id: userId,
-            name: accountEmail,
-            displayName: accountEmail,
-          },
-          pubKeyCredParams: [
-            { type: "public-key", alg: -7 }, // ES256 (P-256)
-            { type: "public-key", alg: -257 }, // RS256 fallback
-          ],
-          authenticatorSelection: {
-            userVerification: "required",
-            residentKey: "preferred",
-          },
-          timeout: 60000,
+      const result = await registerBrowserPasskey(passkeyLabel.trim() || "Device Passkey");
+      setUser(result.user);
+      setRegisteredPasskeys((prev) => [
+        {
+          id: result.credential.id,
+          credentialId: result.credential.credentialId,
+          label: result.credential.label,
+          signCount: 0,
+          createdAtUtc: result.credential.createdAtUtc,
         },
-      })) as PublicKeyCredential | null;
-
-      if (cred) {
-        setPasskeyStatus("enrolled");
-        setPhase(2);
-      } else {
-        setPasskeyStatus("idle");
-      }
-    } catch {
-      setPasskeyStatus("unsupported");
+        ...prev,
+      ]);
+      setPasskeyStatus("enrolled");
       setPasskeyMsg(
         isAr
+          ? `تم ربط مفتاح المرور الحقيقي (${result.credential.label}) بحسابك على الخادم بنجاح ✓`
+          : `Bound hardware Passkey (${result.credential.label}) to your account on the server ✓`
+      );
+    } catch (err) {
+      setPasskeyStatus("unsupported");
+      setPasskeyMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : isAr
           ? "تم إلغاء طلب Windows Hello / البصمة أو أن جهازك غير مفعّل عليه قفل بيومتري. يمكنك الانتقال لتأكيد تطبيق المصادقة TOTP."
           : "Hardware Passkey prompt was cancelled or unavailable on this device. You can still secure your account with real TOTP Authenticator."
       );
+    }
+  };
+
+  const handleDeletePasskey = async (id: string) => {
+    try {
+      await api.deleteWebAuthnCredential(id);
+      setRegisteredPasskeys((prev) => prev.filter((c) => c.id !== id));
+    } catch {
+      // ignore
     }
   };
 
@@ -207,26 +217,26 @@ function SetupSecurityInner() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col justify-between">
-      <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-8 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Link href="/">
+      <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-8 min-h-16 py-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <Link href="/" className="shrink-0">
             <SanadLogo size="sm" lang={lang} />
           </Link>
-          <span className="text-xs font-semibold text-[var(--text-muted)]">
+          <span className="hidden sm:inline text-xs font-semibold text-[var(--text-muted)] truncate">
             / {isAr ? "تأمين الحساب (Passkey + TOTP)" : "Account Security Setup (Passkey + TOTP)"}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setLang(isAr ? "en" : "ar")}
-            className="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold cursor-pointer"
+            className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold cursor-pointer"
           >
-            {isAr ? "EN" : "ع"}
+            {isAr ? "EN" : "عربي"}
           </button>
           <Link
             href="/signin"
-            className="px-3.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold"
+            className="min-h-[40px] inline-flex items-center px-3.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold"
           >
             {isAr ? "رجوع" : "Back"}
           </Link>
@@ -293,9 +303,30 @@ function SetupSecurityInner() {
                 : "Your device's security chip creates a cryptographic P-256 keypair so biometric data never leaves your hardware."}
             </p>
 
+            <div className="max-w-sm mx-auto text-start space-y-1.5">
+              <label className="text-xs font-bold text-[var(--text-secondary)]">
+                {isAr ? "اسم مفتاح الجهاز (اختياري)" : "Passkey Device Label (Optional)"}
+              </label>
+              <input
+                value={passkeyLabel}
+                onChange={(e) => setPasskeyLabel(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-xs outline-none focus:border-[var(--lapis-600)]"
+              />
+            </div>
+
             {passkeyMsg && (
-              <div className="p-3.5 rounded-xl bg-[var(--warning-bg)] border border-[var(--warning)]/40 text-xs font-semibold text-start flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
+              <div
+                className={`p-3.5 rounded-xl text-xs font-semibold text-start flex items-start gap-2 border ${
+                  passkeyStatus === "enrolled"
+                    ? "bg-[var(--secure-bg)] border-[var(--secure)]/40 text-[var(--secure)]"
+                    : "bg-[var(--warning-bg)] border-[var(--warning)]/40"
+                }`}
+              >
+                {passkeyStatus === "enrolled" ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
+                )}
                 <span>{passkeyMsg}</span>
               </div>
             )}
@@ -327,6 +358,36 @@ function SetupSecurityInner() {
                 {isAr ? "المتابعة لتطبيق المصادقة (TOTP) ←" : "Continue to Authenticator App →"}
               </button>
             </div>
+
+            {registeredPasskeys.length > 0 && (
+              <div className="pt-4 border-t border-[var(--border-subtle)] text-start space-y-2">
+                <div className="text-xs font-bold text-[var(--text-secondary)]">
+                  {isAr
+                    ? `مفاتيح Passkeys المسجّلة على الخادم (${registeredPasskeys.length}):`
+                    : `Registered Server Passkeys (${registeredPasskeys.length}):`}
+                </div>
+                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                  {registeredPasskeys.map((pk) => (
+                    <div key={pk.id} className="p-3 flex items-center justify-between gap-2 text-xs">
+                      <div>
+                        <div className="font-bold">{pk.label}</div>
+                        <div className="font-mono-tech text-[11px] text-[var(--text-muted)]">
+                          {pk.id} • {new Date(pk.createdAtUtc).toLocaleDateString(isAr ? "ar-EG" : "en-US")}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePasskey(pk.id)}
+                        className="inline-flex items-center gap-1 text-[var(--critical)] font-bold hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{isAr ? "إزالة" : "Remove"}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

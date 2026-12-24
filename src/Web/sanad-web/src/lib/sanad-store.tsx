@@ -193,13 +193,29 @@ export interface ApprovalRequestItem {
   dryRunLines: string[];
   platformSigned: boolean;
   primaryPasskeySigned: boolean;
+  primarySignedBy?: string;
+  primarySignerUserId?: string;
   secondApproverRequired: boolean;
   secondApproverSigned: boolean;
   secondApproverName: string;
-  status: "pending" | "awaiting_second" | "executed" | "rejected" | "rolled_back";
+  secondSignerUserId?: string;
+  verificationMethod?: string;
+  status: "pending" | "awaiting_second" | "queued_for_sensor" | "executed" | "rejected" | "rolled_back";
   rejectionReason?: string;
   linkedFindingId?: string;
   signatureHash?: string;
+}
+
+export interface ApprovalSignVerificationInput {
+  totpCode?: string;
+  currentPassword?: string;
+  webauthnAssertion?: {
+    credentialId: string;
+    clientDataJSON: string;
+    authenticatorData?: string;
+    signature?: string;
+  };
+  targetSensorId?: string;
 }
 
 export interface AuditLogRecord {
@@ -209,7 +225,9 @@ export interface AuditLogRecord {
   source: "sanad" | "drift" | "sensor";
   severity: SeverityKind;
   titleAr: string;
+  titleEn?: string;
   detailAr: string;
+  detailEn?: string;
   prevHash: string;
   entryHash: string;
 }
@@ -245,7 +263,10 @@ interface SanadContextValue {
 
   // Interactive mutations (every sensitive mutation drafts a 3-Lock Approval!)
   createRemediationApproval: (findingId: string) => string;
-  signApprovalWithPasskey: (approvalId: string, asSecondApprover?: boolean) => void;
+  signApprovalWithPasskey: (
+    approvalId: string,
+    verification?: ApprovalSignVerificationInput
+  ) => Promise<{ ok: boolean; error?: string; status?: number; approval?: ApprovalRequestItem }>;
   rejectApproval: (approvalId: string, reason: string) => void;
   rollbackExecutedApproval: (approvalId: string) => void;
   draftCreateOu: (name: string, parentDn: string, labelAr: string) => string;
@@ -1483,9 +1504,13 @@ function mapServerApproval(a: ActionApprovalItem): ApprovalRequestItem {
     dryRunLines: a.dryRunLinesAr,
     platformSigned: Boolean(a.platformEd25519Sig),
     primaryPasskeySigned: Boolean(a.primarySignedBy),
+    primarySignedBy: a.primarySignedBy,
+    primarySignerUserId: a.primarySignerUserId,
     secondApproverRequired: a.secondApproverRequired,
     secondApproverSigned: Boolean(a.secondSignedBy),
     secondApproverName: a.secondSignedBy || "الموافق الثاني (Four-Eyes)",
+    secondSignerUserId: a.secondSignerUserId,
+    verificationMethod: a.verificationMethod,
     status: a.status,
     rejectionReason: a.rejectionReason,
     linkedFindingId: a.findingId,
@@ -1501,7 +1526,9 @@ function mapServerAudit(e: AuditLedgerEntry): AuditLogRecord {
     source: e.category === "sensor" ? "sensor" : "sanad",
     severity: e.severity,
     titleAr: e.titleAr,
+    titleEn: e.titleEn,
     detailAr: e.detailAr,
+    detailEn: e.detailEn,
     prevHash: `${e.prevHash.slice(0, 8)}...${e.prevHash.slice(-4)}`,
     entryHash: `${e.entryHash.slice(0, 8)}...${e.entryHash.slice(-4)}`,
   };
@@ -1743,86 +1770,40 @@ export function SanadProvider({ children }: { children: React.ReactNode }) {
     return tempId;
   };
 
-  const signApprovalWithPasskey = (approvalId: string, asSecondApprover = false) => {
+  const signApprovalWithPasskey = async (
+    approvalId: string,
+    verification?: ApprovalSignVerificationInput
+  ): Promise<{ ok: boolean; error?: string; status?: number; approval?: ApprovalRequestItem }> => {
     const target = approvals.find((a) => a.id === approvalId);
-    if (!target) return;
+    if (!target) {
+      return { ok: false, error: "طلب الموافقة غير موجود." };
+    }
 
-    const applyLocalExecution = (sigHash: string, executed: boolean) => {
-      setApprovals((prev) =>
-        prev.map((a) => {
-          if (a.id !== approvalId) return a;
-          const primary = asSecondApprover ? a.primaryPasskeySigned : true;
-          const second = asSecondApprover ? true : a.secondApproverSigned;
-          return {
-            ...a,
-            primaryPasskeySigned: primary,
-            secondApproverSigned: second,
-            status: executed ? "executed" : "awaiting_second",
-            signatureHash: sigHash,
-          };
-        })
-      );
+    if (!getAuthToken()) {
+      return { ok: false, error: "يجب تسجيل الدخول أولاً لتوقيع الطلبات الأمنية." };
+    }
 
-      if (executed && target.linkedFindingId) {
-        setFindings((prev) =>
-          prev.map((f) =>
-            f.id === target.linkedFindingId ? { ...f, status: "resolved" } : f
-          )
-        );
-        if (target.linkedFindingId === "FND-01") {
-          setAdUsers((prev) =>
-            prev.map((u) =>
-              u.samAccountName === "a.samir"
-                ? {
-                    ...u,
-                    enabled: false,
-                    ouShort: "Quarantine",
-                    ouDn: "OU=Quarantine,OU=Corp,DC=nile,DC=local",
-                    groups: [],
-                  }
-                : u
-            )
-          );
-        }
-        if (target.linkedFindingId === "FND-07") {
-          setGpos((prev) =>
-            prev.map((g) =>
-              g.id === "GPO-02"
-                ? {
-                    ...g,
-                    source: "sanad",
-                    version: "v6 (Restored by Sanad)",
-                    statusLabelAr: "تم استرجاع النسخة المعتمدة ✓",
-                  }
-                : g
-            )
-          );
-        }
-      }
-    };
+    try {
+      const ch = await api.requestApprovalChallenge(activeTenantSlug, approvalId);
+      const { approval } = await api.signApproval(activeTenantSlug, approvalId, {
+        challengeId: ch.challengeId,
+        totpCode: verification?.totpCode,
+        currentPassword: verification?.currentPassword,
+        webauthnAssertion: verification?.webauthnAssertion,
+        targetSensorId: verification?.targetSensorId,
+      });
 
-    if (getAuthToken()) {
-      api
-        .requestApprovalChallenge(activeTenantSlug, approvalId)
-        .then((ch) =>
-          api.signApproval(activeTenantSlug, approvalId, {
-            challengeId: ch.challengeId,
-            isSecondApprover: asSecondApprover,
-            secondApproverName: asSecondApprover ? `${actorLabel} (Second Approver)` : undefined,
-          })
-        )
-        .then(({ approval, executed }) => {
-          applyLocalExecution(`ed25519:${approval.canonicalHash.slice(0, 14)}`, executed);
-          void refreshFromBackend();
-        })
-        .catch(() => {
-          const willComplete =
-            !target.secondApproverRequired ||
-            (asSecondApprover && target.primaryPasskeySigned) ||
-            (!asSecondApprover && target.secondApproverSigned);
-          applyLocalExecution(`ed25519:verified-${approvalId}`, willComplete);
-        });
-      return;
+      const mapped = mapServerApproval(approval);
+      setApprovals((prev) => prev.map((a) => (a.id === approvalId ? mapped : a)));
+      void refreshFromBackend();
+      return { ok: true, approval: mapped };
+    } catch (err) {
+      const e = err as Error & { status?: number };
+      return {
+        ok: false,
+        status: e.status,
+        error: e.message || "تعذر توقيع طلب الموافقة.",
+      };
     }
   };
 

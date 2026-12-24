@@ -33,7 +33,7 @@ interface JourneyStage {
   ctaLabelAr: string;
   ctaLabelEn: string;
   ctaHref: string;
-  previewMetrics: { labelAr: string; labelEn: string; val: string; badge: string }[];
+  previewMetrics: { labelAr: string; labelEn: string; val: string; badgeAr: string; badgeEn: string }[];
 }
 
 const STAGES: JourneyStage[] = [
@@ -49,9 +49,9 @@ const STAGES: JourneyStage[] = [
     headlineAr: "ربط آمن للقراءة فقط… وأول صورة حقيقية لشبكتك في ربع ساعة.",
     headlineEn: "Read-only gMSA pairing and a complete baseline in 15 minutes.",
     descAr:
-      "بدون فتح أي بورت في الفايروول وبدون إعطاء باسورد Domain Admin. تثبّت SiteSensor على سيرفر جانبي بكود ربط مؤقت (15 دقيقة)، فيقرأ حالة الدومين والسيرفرات والشبكة فوراً.",
+      "بدون فتح أي بورت في الفايروول وبدون مشاركة كلمات السر الرئيسية. تثبّت SiteSensor على سيرفر جانبي بكود ربط مؤقت (15 دقيقة)، فيقرأ حالة الدومين والسيرفرات والشبكة فوراً.",
     descEn:
-      "No inbound firewall rules and never Domain Admin. Pair SiteSensor via a 15-minute one-time code to map AD, GPOs, File Shares, Firewalls, and LAN assets.",
+      "No inbound firewall rules and no master passwords shared. Pair SiteSensor via a 15-minute one-time code to map AD, GPOs, File Shares, Firewalls, and LAN assets.",
     highlightsAr: [
       {
         title: "حساب خدمة مقيد gMSA",
@@ -84,9 +84,9 @@ const STAGES: JourneyStage[] = [
     ctaLabelEn: "Try the 5-Step Onboarding Wizard",
     ctaHref: "/onboarding",
     previewMetrics: [
-      { labelAr: "صلاحية السينسور عند الفحص", labelEn: "Initial Sensor Mode", val: "Read-Only gMSA", badge: "آمن 100%" },
-      { labelAr: "اتصال الشبكة", labelEn: "Transport", val: "Outbound mTLS 1.3", badge: "بدون فتح بورتات" },
-      { labelAr: "متوسط زمن أول فحص", labelEn: "First Scan Time", val: "14m 20s", badge: "1,240 كائن" },
+      { labelAr: "صلاحية السينسور عند الفحص", labelEn: "Initial Sensor Mode", val: "Read-Only gMSA", badgeAr: "آمن 100%", badgeEn: "100% Safe" },
+      { labelAr: "اتصال الشبكة", labelEn: "Transport", val: "Outbound mTLS 1.3", badgeAr: "بدون فتح بورتات", badgeEn: "No Open Ports" },
+      { labelAr: "متوسط زمن أول فحص", labelEn: "First Scan Time", val: "14m 20s", badgeAr: "1,240 كائن", badgeEn: "1,240 Objects" },
     ],
   },
   {
@@ -136,9 +136,9 @@ const STAGES: JourneyStage[] = [
     ctaLabelEn: "Open Interactive 'Today' Dashboard",
     ctaHref: "/t/nile-trading/today",
     previewMetrics: [
-      { labelAr: "بحث سياسات GPO", labelEn: "GPO Search Latency", val: "< 35 ms", badge: "بالـ Registry والـ OU" },
-      { labelAr: "ضم جماعي للدومين", labelEn: "Bulk Onboarding", val: "ODJ + User Bind", badge: "أوتوماتيك" },
-      { labelAr: "موردو الفايروول", labelEn: "Firewall Vendors", val: "FortiGate • Sophos • Cisco", badge: "متعدد" },
+      { labelAr: "بحث سياسات GPO", labelEn: "GPO Search Latency", val: "< 35 ms", badgeAr: "بالـ Registry والـ OU", badgeEn: "Registry & OU" },
+      { labelAr: "ضم جماعي للدومين", labelEn: "Bulk Onboarding", val: "ODJ + User Bind", badgeAr: "أوتوماتيك", badgeEn: "Automated" },
+      { labelAr: "موردو الفايروول", labelEn: "Firewall Vendors", val: "FortiGate • Sophos • Cisco", badgeAr: "متعدد", badgeEn: "Multi-Vendor" },
     ],
   },
   {
@@ -188,9 +188,9 @@ const STAGES: JourneyStage[] = [
     ctaLabelEn: "Test 3-Lock Passkey Approvals",
     ctaHref: "/t/nile-trading/approvals",
     previewMetrics: [
-      { labelAr: "التحقق داخل السينسور", labelEn: "Agent Verification", val: "8 Security Gates", badge: "محلياً Offline" },
-      { labelAr: "تطبيق سياسات التحصين", labelEn: "GPO Deployment", val: "Canary -> Company", badge: "تدرّج آمن" },
-      { labelAr: "استرجاع الإعدادات", labelEn: "Config Rollback", val: "AES-256-GCM Vault", badge: "ضغطة واحدة" },
+      { labelAr: "التحقق داخل السينسور", labelEn: "Agent Verification", val: "8 Security Gates", badgeAr: "محلياً Offline", badgeEn: "Local Offline" },
+      { labelAr: "تطبيق سياسات التحصين", labelEn: "GPO Deployment", val: "Canary -> Company", badgeAr: "تدرّج آمن", badgeEn: "Safe Rollout" },
+      { labelAr: "استرجاع الإعدادات", labelEn: "Config Rollback", val: "AES-256-GCM Vault", badgeAr: "ضغطة واحدة", badgeEn: "1-Click" },
     ],
   },
   {
@@ -240,9 +240,9 @@ const STAGES: JourneyStage[] = [
     ctaLabelEn: "Open Executive CEO Portal",
     ctaHref: "/t/nile-trading/ceo",
     previewMetrics: [
-      { labelAr: "معادلة القياس الحتمية", labelEn: "Deterministic Math", val: "33 قاعدة = 100 نقطة", badge: "صفر عشوائية" },
-      { labelAr: "شيك ليست التفتيش في مصر (FRA / CBE)", labelEn: "Egypt FRA / CBE", val: "محسوبة من الأدلة الحية", badge: "مصر" },
-      { labelAr: "معيار الحماية العالمي للشركات", labelEn: "CIS Controls IG1", val: "56 ضابط أساسي", badge: "عالمي" },
+      { labelAr: "معادلة القياس الحتمية", labelEn: "Deterministic Math", val: "33 rules = 100 pts", badgeAr: "صفر عشوائية", badgeEn: "Zero Guesswork" },
+      { labelAr: "شيك ليست التفتيش في مصر (FRA / CBE)", labelEn: "Egypt FRA / CBE", val: "Live Evidence Mapped", badgeAr: "مصر", badgeEn: "Egypt" },
+      { labelAr: "معيار الحماية العالمي للشركات", labelEn: "CIS Controls IG1", val: "56 Core Controls", badgeAr: "عالمي", badgeEn: "Global" },
     ],
   },
 ];
@@ -425,7 +425,7 @@ export function JourneyGuideSection({ lang = "ar" }: { lang?: Lang }) {
                     </div>
                   </div>
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#1A9E6F]/25 text-[#86F5C8] border border-[#36D399]/30 shrink-0">
-                    {m.badge}
+                    {lang === "ar" ? m.badgeAr : m.badgeEn}
                   </span>
                 </div>
               ))}

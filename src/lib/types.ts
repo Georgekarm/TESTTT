@@ -11,6 +11,7 @@ export interface AuthUser {
   companyName: string;
   role: "admin" | "msp_admin" | "operator";
   totpConfirmed: boolean;
+  passkeyCount?: number;
 }
 
 export interface SiteSensorItem {
@@ -189,12 +190,15 @@ export interface ActionApprovalItem {
   dryRunLinesEn: string[];
   platformEd25519Sig: string;
   canonicalHash: string;
+  primarySignerUserId?: string;
   primarySignedBy?: string;
   primarySignedAtUtc?: string;
   secondApproverRequired: boolean;
+  secondSignerUserId?: string;
   secondSignedBy?: string;
   secondSignedAtUtc?: string;
-  status: "pending" | "awaiting_second" | "executed" | "rejected" | "rolled_back";
+  verificationMethod?: string;
+  status: "pending" | "awaiting_second" | "queued_for_sensor" | "executed" | "rejected" | "rolled_back";
   rejectionReason?: string;
   hasBeforeSnapshot: boolean;
 }

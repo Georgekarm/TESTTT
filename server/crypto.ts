@@ -8,7 +8,26 @@ const SESSION_SECRET: Buffer = (() => {
   return crypto.randomBytes(32);
 })();
 
-const PLATFORM_ED25519 = crypto.generateKeyPairSync("ed25519");
+const PLATFORM_ED25519: { privateKey: crypto.KeyObject; publicKey: crypto.KeyObject } = (() => {
+  const rawEnv = process.env.SANAD_ED25519_PRIVATE_KEY?.trim();
+  if (rawEnv) {
+    try {
+      const pem = rawEnv.includes("BEGIN PRIVATE KEY")
+        ? rawEnv.replace(/\\n/g, "\n")
+        : Buffer.from(rawEnv, "base64").toString("utf8");
+      const privateKey = crypto.createPrivateKey({ key: pem, format: "pem" });
+      const publicKey = crypto.createPublicKey(privateKey);
+      return { privateKey, publicKey };
+    } catch {
+      // Fallback to fresh ephemeral Ed25519 keypair in dev if env key is malformed
+    }
+  }
+  return crypto.generateKeyPairSync("ed25519");
+})();
+
+export function getPlatformEd25519PublicKeyPem(): string {
+  return PLATFORM_ED25519.publicKey.export({ type: "spki", format: "pem" }).toString();
+}
 
 export const GENESIS_AUDIT_HASH =
   "0000000000000000000000000000000000000000000000000000000000000000";

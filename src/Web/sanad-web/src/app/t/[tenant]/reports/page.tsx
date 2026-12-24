@@ -1,7 +1,6 @@
 "use client";
 
-
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -13,6 +12,7 @@ import {
 import { SanadLogo } from "@/components/brand/SanadLogo";
 import { SanadSelect } from "@/components/ui/SanadPrimitives";
 import { useSanad } from "@/lib/sanad-store";
+import { localizeSite } from "@/lib/i18n";
 
 type ReportPreset = "ceo" | "audit" | "infra";
 
@@ -20,6 +20,7 @@ export default function ReportsPage() {
   const params = useParams<{ tenant: string }>();
   const tenantSlug = params?.tenant || "nile-trading";
   const {
+    lang,
     resilienceScore,
     findings,
     adUsers,
@@ -27,11 +28,16 @@ export default function ReportsPage() {
     networkAssets,
     approvals,
   } = useSanad();
+  const uiAr = lang === "ar";
 
   const [reportType, setReportType] = useState<ReportPreset>("ceo");
-  const [reportLang, setReportLang] = useState<"ar" | "en">("ar");
+  const [reportLang, setReportLang] = useState<"ar" | "en">(lang);
   const [includeFindingsTable, setIncludeFindingsTable] = useState(true);
   const [includeSignatures, setIncludeSignatures] = useState(true);
+
+  useEffect(() => {
+    setReportLang(lang);
+  }, [lang]);
 
   const openFindings = findings.filter((f) => f.status === "open");
   const resolvedFindings = findings.filter((f) => f.status === "resolved");
@@ -63,45 +69,67 @@ export default function ReportsPage() {
       {/* ================= CLEAN NON-PRINTING TOOLBAR ================= */}
       <div className="no-print space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <h1 className="font-display text-2xl sm:text-3xl font-bold">
-              التقارير الرسمية القابلة للطباعة (A4)
+              {uiAr ? "التقارير الرسمية القابلة للطباعة (A4)" : "Printable Official A4 Reports"}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-              معاينة حقيقية بحجم ورقة A4 جاهزة للطباعة المباشرة أو الحفظ كـ PDF رسمي بدون أي عناصر من واجهة الموقع.
+              {uiAr
+                ? "معاينة حقيقية بحجم ورقة A4 جاهزة للطباعة المباشرة أو الحفظ كـ PDF رسمي بدون أي عناصر من واجهة الموقع."
+                : "Authentic A4 board-ready document preview ready for direct printing or clean PDF export without dashboard chrome."}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <Link
               href={`/t/${tenantSlug}/compliance`}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs sm:text-sm font-bold transition"
+              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--lapis-600)] text-xs sm:text-sm font-bold transition"
             >
               <FileCheck2 className="w-4 h-4 text-[var(--lapis-600)]" />
-              <span>حزمة أدلة الامتثال (FRA / CBE)</span>
+              <span>
+                {uiAr ? "حزمة أدلة الامتثال (FRA / CBE)" : "Compliance Evidence (FRA / CBE)"}
+              </span>
             </Link>
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs sm:text-sm font-bold shadow-md transition cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[42px] rounded-xl bg-[var(--lapis-600)] hover:bg-[var(--lapis-700)] text-white text-xs sm:text-sm font-bold shadow-md transition cursor-pointer"
             >
               <Printer className="w-4 h-4" />
-              <span>طباعة / حفظ كـ PDF رسمي (A4)</span>
+              <span>
+                {uiAr ? "طباعة / حفظ كـ PDF رسمي (A4)" : "Print / Save Official PDF (A4)"}
+              </span>
             </button>
           </div>
         </div>
 
         <div className="sanad-card p-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="w-60">
+          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+            <div className="w-full sm:w-64">
               <SanadSelect
                 compact
+                lang={lang}
                 value={reportType}
                 onChange={(v) => setReportType(v as ReportPreset)}
                 options={[
-                  { value: "ceo", label: "تقرير مجلس الإدارة والمدير التنفيذي" },
-                  { value: "audit", label: "تقرير جاهزية التفتيش الأمني (مصر)" },
-                  { value: "infra", label: "التقرير الفني للشبكة والدومين" },
+                  {
+                    value: "ceo",
+                    label: uiAr
+                      ? "تقرير مجلس الإدارة والمدير التنفيذي"
+                      : "Board & Executive Brief",
+                  },
+                  {
+                    value: "audit",
+                    label: uiAr
+                      ? "تقرير جاهزية التفتيش الأمني (مصر)"
+                      : "Security Audit Readiness (Egypt)",
+                  },
+                  {
+                    value: "infra",
+                    label: uiAr
+                      ? "التقرير الفني للشبكة والدومين"
+                      : "Technical Network & Domain Report",
+                  },
                 ]}
               />
             </div>
@@ -110,17 +138,21 @@ export default function ReportsPage() {
               <button
                 type="button"
                 onClick={() => setReportLang("ar")}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  isAr ? "bg-[var(--bg-surface)] text-[var(--lapis-600)] shadow-xs" : "text-[var(--text-secondary)]"
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  isAr
+                    ? "bg-[var(--bg-surface)] text-[var(--lapis-600)] shadow-xs"
+                    : "text-[var(--text-secondary)]"
                 }`}
               >
-                العربية
+                {uiAr ? "العربية" : "Arabic"}
               </button>
               <button
                 type="button"
                 onClick={() => setReportLang("en")}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  !isAr ? "bg-[var(--bg-surface)] text-[var(--lapis-600)] shadow-xs" : "text-[var(--text-secondary)]"
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  !isAr
+                    ? "bg-[var(--bg-surface)] text-[var(--lapis-600)] shadow-xs"
+                    : "text-[var(--text-secondary)]"
                 }`}
               >
                 English
@@ -136,7 +168,9 @@ export default function ReportsPage() {
                 onChange={(e) => setIncludeFindingsTable(e.target.checked)}
                 className="accent-[var(--lapis-600)] w-4 h-4 rounded"
               />
-              <span>جدول الملاحظات والإجراءات</span>
+              <span>
+                {uiAr ? "جدول الملاحظات والإجراءات" : "Findings & Actions Register"}
+              </span>
             </label>
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -145,26 +179,22 @@ export default function ReportsPage() {
                 onChange={(e) => setIncludeSignatures(e.target.checked)}
                 className="accent-[var(--lapis-600)] w-4 h-4 rounded"
               />
-              <span>خانة الاعتماد والتوقيعات</span>
+              <span>{uiAr ? "خانة الاعتماد والتوقيعات" : "Official Sign-Off Block"}</span>
             </label>
           </div>
         </div>
       </div>
 
       {/* ================= AUTHENTIC A4 DOCUMENT CANVAS (2 FORMAL PAGES) ================= */}
-      <div
-        dir={isAr ? "rtl" : "ltr"}
-        className="space-y-8 pb-10"
-      >
+      <div dir={isAr ? "rtl" : "ltr"} className="space-y-8 pb-10">
         {/* ---------- A4 PAGE 1: OFFICIAL LETTERHEAD + EXECUTIVE BRIEF ---------- */}
         <article className="print-a4-sheet mx-auto max-w-[820px] bg-white text-[#141726] rounded-xl border border-[#DCD6C8] shadow-xl overflow-hidden">
-          {/* Formal Top Navy Accent Rule */}
           <div className="h-2 bg-[#151E4D]" />
 
-          <div className="p-8 sm:p-11 space-y-8 min-h-[1040px] flex flex-col justify-between">
+          <div className="p-5 sm:p-11 space-y-8 min-h-[820px] sm:min-h-[1040px] flex flex-col justify-between">
             <div className="space-y-8">
               {/* Official Document Letterhead */}
-              <div className="flex items-start justify-between gap-4 pb-6 border-b-2 border-[#151E4D]/15">
+              <div className="flex flex-wrap items-start justify-between gap-4 pb-6 border-b-2 border-[#151E4D]/15">
                 <div className="space-y-2">
                   <SanadLogo size="md" lang={reportLang} />
                   <div className="text-xs text-[#5A6075]">
@@ -193,7 +223,7 @@ export default function ReportsPage() {
                 <div className="text-xs font-bold text-[#2440C9] uppercase tracking-wider">
                   {isAr ? "مستند رسمي صادر عن نظام المراقبة المستمرة" : "OFFICIAL POSTURE REPORT"}
                 </div>
-                <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#141726] leading-snug">
+                <h2 className="font-display text-xl sm:text-3xl font-bold text-[#141726] leading-snug">
                   {docTitle}
                 </h2>
                 <p className="text-sm text-[#4A4F63] leading-relaxed">
@@ -250,8 +280,8 @@ export default function ReportsPage() {
                   {isAr ? "١. ملخص الحالة حسب محاور البنية التحتية" : "1. Infrastructure Pillar Summary"}
                 </h3>
 
-                <div className="border border-[#E2DDD2] rounded-lg overflow-hidden">
-                  <table className="w-full text-xs">
+                <div className="border border-[#E2DDD2] rounded-lg overflow-x-auto">
+                  <table className="w-full min-w-[460px] text-xs">
                     <thead className="bg-[#F2EEE6] text-[#151E4D]">
                       <tr>
                         <th className="p-3 text-start font-bold">
@@ -271,7 +301,8 @@ export default function ReportsPage() {
                           {isAr ? "الهوية وحسابات الموظفين (AD)" : "Identity & Accounts"}
                         </td>
                         <td className="p-3 text-[#4A4F63]">
-                          {adUsers.length} {isAr ? "حسابات رئيسية و 5 وحدات تنظيمية" : "core accounts & 5 OUs"}
+                          {adUsers.length}{" "}
+                          {isAr ? "حسابات رئيسية و 5 وحدات تنظيمية" : "core accounts & 5 OUs"}
                         </td>
                         <td className="p-3 font-bold text-[#D99A0B]">
                           {isAr ? "قيد المراجعة (عزل حساب مغادر)" : "Action In Progress"}
@@ -282,7 +313,8 @@ export default function ReportsPage() {
                           {isAr ? "جدران الحماية (Firewalls)" : "Perimeter Firewalls"}
                         </td>
                         <td className="p-3 text-[#4A4F63]">
-                          {firewalls.length} {isAr ? "أجهزة حماية فعّالة" : "active firewall appliances"}
+                          {firewalls.length}{" "}
+                          {isAr ? "أجهزة حماية فعّالة" : "active firewall appliances"}
                         </td>
                         <td className="p-3 font-bold text-[#C81E4A]">
                           {isAr ? "يتطلب إغلاق قاعدة مؤقتة مفتوحة" : "Permissive Rule Flagged"}
@@ -304,7 +336,8 @@ export default function ReportsPage() {
                           {isAr ? "أجهزة الشبكة والانضمام للدومين" : "Endpoints & Domain Join"}
                         </td>
                         <td className="p-3 text-[#4A4F63]">
-                          {networkAssets.length} {isAr ? "جهاز مكتشف على الشبكة" : "discovered LAN assets"}
+                          {networkAssets.length}{" "}
+                          {isAr ? "جهاز مكتشف على الشبكة" : "discovered LAN assets"}
                         </td>
                         <td className="p-3 font-bold text-[#2440C9]">
                           {isAr ? "تتبع آلي مستمر للأجهزة الغريبة" : "Continuous Radar Active"}
@@ -341,7 +374,6 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            {/* Formal A4 Page 1 Footer */}
             <footer className="pt-4 border-t border-[#E6E0D4] flex items-center justify-between text-[11px] text-[#7C8197]">
               <span>
                 {isAr
@@ -360,15 +392,13 @@ export default function ReportsPage() {
           <article className="print-a4-sheet mx-auto max-w-[820px] bg-white text-[#141726] rounded-xl border border-[#DCD6C8] shadow-xl overflow-hidden">
             <div className="h-1.5 bg-[#2440C9]" />
 
-            <div className="p-8 sm:p-11 space-y-8 min-h-[1040px] flex flex-col justify-between">
+            <div className="p-5 sm:p-11 space-y-8 min-h-[820px] sm:min-h-[1040px] flex flex-col justify-between">
               <div className="space-y-8">
-                {/* Page 2 Header */}
-                <div className="flex items-center justify-between pb-4 border-b border-[#E6E0D4] text-xs text-[#5A6075]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#E6E0D4] text-xs text-[#5A6075]">
                   <span className="font-bold text-[#151E4D]">{docTitle}</span>
                   <span className="font-mono-tech">{docRef}</span>
                 </div>
 
-                {/* Detailed Audit Findings Table */}
                 {includeFindingsTable && (
                   <div className="space-y-3">
                     <h3 className="font-bold text-sm text-[#151E4D] flex items-center gap-2">
@@ -380,8 +410,8 @@ export default function ReportsPage() {
                       </span>
                     </h3>
 
-                    <div className="border border-[#E2DDD2] rounded-lg overflow-hidden">
-                      <table className="w-full text-xs">
+                    <div className="border border-[#E2DDD2] rounded-lg overflow-x-auto">
+                      <table className="w-full min-w-[520px] text-xs">
                         <thead className="bg-[#F2EEE6] text-[#151E4D]">
                           <tr>
                             <th className="p-2.5 text-start font-bold">ID</th>
@@ -408,7 +438,9 @@ export default function ReportsPage() {
                               <td className="p-2.5 font-semibold text-[#141726]">
                                 {isAr ? f.titleAr : f.titleEn}
                               </td>
-                              <td className="p-2.5 text-[#5A6075]">{f.site}</td>
+                              <td className="p-2.5 text-[#5A6075]">
+                                {localizeSite(reportLang, f.site)}
+                              </td>
                               <td className="p-2.5 font-bold">
                                 <span
                                   style={{
@@ -461,7 +493,6 @@ export default function ReportsPage() {
                   </div>
                 )}
 
-                {/* Formal Signatures & Stamp Section */}
                 {includeSignatures && (
                   <div className="space-y-4 pt-4">
                     <h3 className="font-bold text-sm text-[#151E4D] border-b border-[#E6E0D4] pb-2">
@@ -506,7 +537,6 @@ export default function ReportsPage() {
                 )}
               </div>
 
-              {/* Formal A4 Page 2 Footer */}
               <footer className="pt-4 border-t border-[#E6E0D4] flex items-center justify-between text-[11px] text-[#7C8197]">
                 <span className="font-mono-tech">
                   SHA-256 Ledger Verified • Sanad Governance

@@ -23,7 +23,10 @@ public sealed record CreateApprovalRequestDto(
     string RiskTier,
     IReadOnlyList<string>? DryRunDiff);
 
-public sealed record SignApprovalRequestDto(bool SecondSignature = false);
+public sealed record SignApprovalRequestDto(
+    string? TotpCode = null,
+    string? CurrentPassword = null,
+    string? TargetSensorId = null);
 public sealed record RejectApprovalRequestDto(string Reason);
 public sealed record AnalyzeScriptRequestDto(string ScriptContent);
 public sealed record QueueScriptRequestDto(string Name, string TargetScope, string ScriptContent);
@@ -33,6 +36,16 @@ public sealed record SocHuntRequestDto(string? Query);
 public sealed record EnrollSensorRequestDto(string SiteNameAr, string HostName, string Mode);
 public sealed record PingSensorRequestDto(bool ExecuteNextJob = false);
 public sealed record CompleteAgentJobRequestDto(string Transcript, bool Succeeded = true);
+public sealed record AgentTelemetrySubmitDto(
+    string HostName,
+    string OsVersion,
+    string AgentMode,
+    IReadOnlyList<string>? IpAddresses,
+    object? ArpNeighbors,
+    object? Services,
+    object? FirewallRules,
+    object? LocalUsers,
+    DateTimeOffset? CollectedAtUtc);
 public sealed record CreateWebhookRequestDto(string ChannelType, string DisplayName, string Url);
 
 /// <summary>
@@ -119,13 +132,29 @@ public static class Phase1And2ControlPlaneEndpoints
                 : Results.Ok(new { approvalId = id, challenge, expiresInSeconds = 120 });
         });
 
-        tenants.MapPost("/approvals/{id}/sign", (string slug, string id, SignApprovalRequestDto dto, HttpRequest req, SanadJwtAuthority jwt, SanadControlPlaneStore store) =>
+        tenants.MapPost("/approvals/{id}/sign", (string slug, string id, SignApprovalRequestDto? dto, HttpRequest req, SanadJwtAuthority jwt, SanadControlPlaneStore store) =>
         {
             var (principal, err) = AuthorizeTenant(req, jwt, slug, requireAdmin: true);
             if (err is not null) return err;
 
-            var (updated, job) = store.SignApproval(slug, id, principal!.FullName, dto.SecondSignature);
-            if (updated is null) return Results.NotFound(new { error = "Approval not found." });
+            var method = !string.IsNullOrWhiteSpace(dto?.TotpCode)
+                ? "RFC 6238 TOTP"
+                : !string.IsNullOrWhiteSpace(dto?.CurrentPassword)
+                    ? "Password Step-Up"
+                    : "Authenticated Session";
+
+            var (updated, job, errorReason, statusCode) = store.SignApproval(
+                tenantSlug: slug,
+                approvalId: id,
+                signerUserId: principal!.UserId,
+                signerName: principal.FullName,
+                verificationMethod: method,
+                targetSensorId: dto?.TargetSensorId);
+
+            if (updated is null)
+            {
+                return Results.Json(new { error = errorReason ?? "Approval signing rejected." }, statusCode: statusCode);
+            }
 
             return Results.Ok(new
             {
@@ -620,7 +649,56 @@ public static class Phase1And2ControlPlaneEndpoints
             return Results.Ok(new { sensor, completedJob = completedJob is null ? null : ToJobDto(completedJob) });
         });
 
-        // External SiteSensor Agent Pull/Report Endpoints (Authenticated via X-Sanad-Agent-Token)
+        tenants.MapGet("/live-telemetry", (string slug, HttpRequest req, SanadJwtAuthority jwt, SanadControlPlaneStore store) =>
+        {
+            var (_, err) = AuthorizeTenant(req, jwt, slug, requireAdmin: false);
+            if (err is not null) return err;
+
+            var items = store.ListSensorTelemetry(slug).Select(t => new
+            {
+                sensorId = t.SensorId,
+                tenantSlug = t.TenantSlug,
+                hostName = t.HostName,
+                osVersion = t.OsVersion,
+                agentMode = t.AgentMode,
+                payload = JsonSerializer.Deserialize<JsonElement>(t.TelemetryPayloadJson),
+                collectedAtUtc = t.CollectedAtUtc.ToString("O"),
+                receivedAtUtc = t.ReceivedAtUtc.ToString("O")
+            }).ToList();
+
+            return Results.Ok(new { telemetry = items });
+        });
+
+        // External SiteSensor Agent Pull/Telemetry/Report Endpoints (Authenticated via X-Sanad-Agent-Token)
+        app.MapPost("/api/v1/agent/telemetry", (AgentTelemetrySubmitDto dto, HttpRequest req, SanadControlPlaneStore store) =>
+        {
+            var token = req.Headers["X-Sanad-Agent-Token"].ToString();
+            if (string.IsNullOrWhiteSpace(token)) return Results.Unauthorized();
+
+            var sensor = store.AuthenticateSensorByToken(token);
+            if (sensor is null) return Results.Unauthorized();
+
+            var payloadJson = JsonSerializer.Serialize(new
+            {
+                ipAddresses = dto.IpAddresses ?? [],
+                arpNeighbors = dto.ArpNeighbors,
+                services = dto.Services,
+                firewallRules = dto.FirewallRules,
+                localUsers = dto.LocalUsers
+            });
+
+            var saved = store.SaveSensorTelemetry(
+                sensor.Id,
+                sensor.TenantSlug,
+                string.IsNullOrWhiteSpace(dto.HostName) ? sensor.HostName : dto.HostName.Trim(),
+                string.IsNullOrWhiteSpace(dto.OsVersion) ? "Unknown OS" : dto.OsVersion.Trim(),
+                dto.AgentMode is "DelegatedOperator" ? "DelegatedOperator" : "ReadOnlyAssessor",
+                payloadJson,
+                dto.CollectedAtUtc ?? DateTimeOffset.UtcNow);
+
+            return Results.Ok(new { accepted = true, sensorId = saved.SensorId, tenantSlug = saved.TenantSlug, receivedAtUtc = saved.ReceivedAtUtc.ToString("O") });
+        });
+
         app.MapGet("/api/v1/agent/jobs", (HttpRequest req, SanadControlPlaneStore store) =>
         {
             var token = req.Headers["X-Sanad-Agent-Token"].ToString();
@@ -629,7 +707,11 @@ public static class Phase1And2ControlPlaneEndpoints
             var sensor = store.AuthenticateSensorByToken(token);
             if (sensor is null) return Results.Unauthorized();
 
-            var queued = store.ListSensorJobs(sensor.TenantSlug).Where(j => j.Status == "queued").Select(ToJobDto).ToList();
+            var now = DateTimeOffset.UtcNow;
+            var queued = store.ListSensorJobs(sensor.TenantSlug)
+                .Where(j => j.Status == "queued" && j.ExpiresAtUtc > now && (j.TargetSensorId is null || j.TargetSensorId == sensor.Id))
+                .Select(ToJobDto)
+                .ToList();
             return Results.Ok(new { sensorId = sensor.Id, tenantSlug = sensor.TenantSlug, jobs = queued });
         });
 
@@ -642,7 +724,9 @@ public static class Phase1And2ControlPlaneEndpoints
             if (sensor is null) return Results.Unauthorized();
 
             var ok = store.CompleteAgentJob(sensor.TenantSlug, jobId, sensor.Id, dto.Transcript, dto.Succeeded);
-            return ok ? Results.Ok(new { ok = true }) : Results.NotFound(new { error = "Job not found." });
+            return ok
+                ? Results.Ok(new { ok = true })
+                : Results.Conflict(new { error = "Job already completed, expired, not found, or bound to a different sensor." });
         });
 
         // Phase 2: Compliance Evidence Pack Export (CSV Formula-Neutralized + JSON)
@@ -787,9 +871,13 @@ public static class Phase1And2ControlPlaneEndpoints
         requestedAt = a.RequestedAtUtc.ToString("O"),
         platformSigned = a.PlatformSigned,
         primaryPasskeySigned = a.PrimaryPasskeySigned,
+        primarySignerUserId = a.PrimarySignerUserId,
+        primarySignerName = a.PrimarySignerName,
         secondApproverRequired = a.SecondApproverRequired,
         secondApproverSigned = a.SecondApproverSigned,
+        secondSignerUserId = a.SecondSignerUserId,
         secondApproverName = a.SecondApproverName,
+        verificationMethod = a.VerificationMethod,
         dryRunDiff = JsonSerializer.Deserialize<string[]>(a.DryRunDiffJson) ?? [],
         signatureHash = a.SignatureHash
     };
@@ -827,10 +915,18 @@ public static class Phase1And2ControlPlaneEndpoints
     private static object ToJobDto(StoredSensorJobRecord j) => new
     {
         id = j.Id,
+        jobId = j.Id,
+        tenantSlug = j.TenantSlug,
         approvalId = j.ApprovalId,
+        targetSensorId = j.TargetSensorId,
         actionCode = j.ActionCode,
         targetScope = j.TargetScope,
         payloadSha256 = j.PayloadSha256,
+        nonce = j.Nonce,
+        issuedAtUtc = j.IssuedAtUtc.ToString("O"),
+        expiresAtUtc = j.ExpiresAtUtc.ToString("O"),
+        requiredApprovalLevel = j.RequiredApprovalLevel,
+        ed25519Signature = j.Ed25519Signature,
         status = j.Status,
         assignedSensorId = j.AssignedSensorId,
         transcript = j.Transcript,

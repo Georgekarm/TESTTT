@@ -716,10 +716,11 @@ export function SanadSelect({
   value,
   onChange,
   options,
-  placeholder = "اختر…",
+  placeholder,
   searchable = false,
   className = "",
   compact = false,
+  lang = "ar",
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -728,10 +729,12 @@ export function SanadSelect({
   searchable?: boolean;
   className?: string;
   compact?: boolean;
+  lang?: "ar" | "en";
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const resolvedPlaceholder = placeholder ?? (lang === "ar" ? "اختر…" : "Select…");
 
   useEffect(() => {
     if (!open) return;
@@ -762,7 +765,7 @@ export function SanadSelect({
           setQuery("");
         }}
         className={`w-full flex items-center justify-between gap-2 rounded-xl border bg-[var(--bg-surface)] text-start transition cursor-pointer ${
-          compact ? "px-3 py-1.5 text-xs" : "px-3.5 py-2.5 text-xs sm:text-sm"
+          compact ? "px-3 min-h-[38px] text-xs" : "px-3.5 min-h-[44px] text-xs sm:text-sm"
         } ${
           open
             ? "border-[var(--lapis-600)] ring-2 ring-[var(--lapis-600)]/15"
@@ -770,7 +773,7 @@ export function SanadSelect({
         }`}
       >
         <span className="truncate font-semibold text-[var(--text-primary)]">
-          {activeOpt ? activeOpt.label : placeholder}
+          {activeOpt ? activeOpt.label : resolvedPlaceholder}
         </span>
         <ChevronDown
           className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
@@ -788,8 +791,8 @@ export function SanadSelect({
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="ابحث…"
-                  className="w-full ps-8 pe-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-xs outline-none"
+                  placeholder={lang === "ar" ? "ابحث…" : "Search…"}
+                  className="w-full ps-8 pe-2.5 py-2 rounded-lg bg-[var(--bg-subtle)] text-xs outline-none"
                   autoFocus
                 />
               </div>
@@ -798,7 +801,7 @@ export function SanadSelect({
           <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5">
             {filtered.length === 0 ? (
               <div className="p-3 text-center text-xs text-[var(--text-muted)]">
-                لا توجد نتائج مطابقة
+                {lang === "ar" ? "لا توجد نتائج مطابقة" : "No matching results"}
               </div>
             ) : (
               filtered.map((opt) => {
@@ -811,7 +814,7 @@ export function SanadSelect({
                       onChange(opt.value);
                       setOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-start transition cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-start transition cursor-pointer ${
                       selected
                         ? "bg-[var(--lapis-50)] text-[var(--lapis-600)]"
                         : "hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]"
@@ -861,10 +864,12 @@ export function WorkstationPicker({
   devices,
   selectedCsv,
   onChangeCsv,
+  lang = "ar",
 }: {
   devices: PickableDeviceItem[];
   selectedCsv: string;
   onChangeCsv: (nextCsv: string) => void;
+  lang?: "ar" | "en";
 }) {
   const [search, setSearch] = useState("");
   const isAll = selectedCsv.trim().toUpperCase() === "ALL" || selectedCsv.trim() === "";
@@ -903,13 +908,13 @@ export function WorkstationPicker({
           <button
             type="button"
             onClick={() => onChangeCsv("ALL")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+            className={`px-3 min-h-[36px] rounded-lg text-xs font-bold transition cursor-pointer ${
               isAll
                 ? "bg-[var(--lapis-600)] text-white"
                 : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
-            السماح من أي جهاز (ALL)
+            {lang === "ar" ? "السماح من أي جهاز (ALL)" : "Allow Any Workstation (ALL)"}
           </button>
           {selectedNames.map((name) => (
             <span
@@ -921,6 +926,7 @@ export function WorkstationPicker({
               <button
                 type="button"
                 onClick={() => toggleHost(name)}
+                aria-label={lang === "ar" ? `إزالة ${name}` : `Remove ${name}`}
                 className="hover:text-[var(--critical)] cursor-pointer"
               >
                 <X className="w-3 h-3" />
@@ -934,8 +940,8 @@ export function WorkstationPicker({
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="فلتر أجهزة الشبكة…"
-            className="w-full ps-8 pe-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs outline-none focus:border-[var(--lapis-600)]"
+            placeholder={lang === "ar" ? "فلتر أجهزة الشبكة…" : "Filter network devices…"}
+            className="w-full ps-8 pe-2.5 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs outline-none focus:border-[var(--lapis-600)]"
           />
         </div>
       </div>
@@ -947,6 +953,14 @@ export function WorkstationPicker({
             (x) => x.toLowerCase() === short.toLowerCase()
           );
           const Icon = dev.category === "Server" ? Server : Monitor;
+          const localizedSite =
+            lang === "ar"
+              ? dev.site
+              : dev.site === "القاهرة"
+              ? "Cairo HQ"
+              : dev.site === "الإسكندرية"
+              ? "Alexandria"
+              : dev.site;
           return (
             <button
               key={dev.id}
@@ -973,7 +987,14 @@ export function WorkstationPicker({
                     {short}
                   </div>
                   <div className="text-[10px] text-[var(--text-muted)] truncate">
-                    {dev.ip} • {dev.site} • {dev.domainJoined ? "بالدومين" : "جديد"}
+                    {dev.ip} • {localizedSite} •{" "}
+                    {dev.domainJoined
+                      ? lang === "ar"
+                        ? "بالدومين"
+                        : "Domain"
+                      : lang === "ar"
+                      ? "جديد"
+                      : "New"}
                   </div>
                 </div>
               </div>

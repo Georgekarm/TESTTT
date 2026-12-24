@@ -157,8 +157,8 @@ export default function AssessmentRequestPage() {
           </h1>
           <p className="text-xs sm:text-sm text-[#CDD4EE] leading-relaxed">
             {isAr
-              ? "جلسة قراءة فقط بدون تعديل أي إعداد وبدون Domain Admin، وتخرج منها بتقرير A4 واضح."
-              : "100% read-only audit with zero Domain Admin access, delivering a formal A4 executive report."}
+              ? "جلسة قراءة فقط بدون تعديل أي إعداد وبدون مشاركة كلمات مرور المدير الرئيسية، وتخرج منها بتقرير A4 واضح."
+              : "100% read-only audit with zero master passwords shared, delivering a formal A4 executive report."}
           </p>
           <div className="pt-4 border-t border-white/10 flex items-center gap-2 text-xs text-[#86F5C8]">
             <Lock className="w-4 h-4 shrink-0" />
@@ -204,6 +204,7 @@ export default function AssessmentRequestPage() {
                     {isAr ? "عدد الموظفين" : "Employees"}
                   </label>
                   <SanadSelect
+                    lang={lang}
                     value={employees}
                     onChange={setEmployees}
                     options={[
